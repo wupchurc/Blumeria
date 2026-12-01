@@ -1,0 +1,1088 @@
+---
+title: "Subclustering"
+
+---
+
+```{r include = FALSE}
+library(Seurat)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+library(patchwork)
+library(ggtext)
+library(DESeq2)
+library(clusterProfiler)
+library(org.Rn.eg.db)
+
+```
+
+```{r}
+# Set R's global seed
+set.seed(42)
+```
+
+```{r}
+# Load Seurat Object & Subset Macrophage
+seu_obj <- readRDS("./03-analysis_scratch/seu_after_visualization.rds")
+#Extract macrophages
+macro_data  <- subset(seu_obj, idents = "Macrophage")
+
+```
+
+```{r}
+# Re-Integration & Subclustering
+# Split RNA assay layers by condition for integration
+macro_data[["RNA"]] <- split(macro_data[["RNA"]], f = macro_data$condition)
+
+macro_data <- FindVariableFeatures(macro_data) %>% 
+  ScaleData() %>% 
+  RunPCA(verbose = FALSE)
+
+# Integrate via RPCA
+# macro_data <- IntegrateLayers(
+#   object = macro_data,
+#   method = RPCAIntegration,
+#   orig.reduction = "pca",
+#   new.reduction = "integrated.rpca",
+#   verbose = FALSE
+# )
+
+ElbowPlot(macro_data, ndims = 30)
+
+# Graphing, Clustering, and UMAP
+macro_data <- FindNeighbors(
+  macro_data, 
+  reduction = "integrated.rpca", 
+  dims = 1:20, 
+  graph.name = "rpca_snn"
+)
+
+macro_data <- FindClusters(
+  macro_data, 
+  graph.name = "rpca_snn", 
+  resolution = c(0.1, 0.2, 0.3)
+)
+
+macro_data <- RunUMAP(
+  macro_data, 
+  reduction = "integrated.rpca", 
+  dims = 1:20, 
+  reduction.name = "umap.rpca"
+)
+
+# Set primary identity resolution
+Idents(macro_data) <- "rpca_snn_res.0.3"
+
+```
+
+```{r}
+# Clean Metadata & Display Formatting
+# Create a dedicated display factor with HTML tags for ggtext plotting only
+macro_data$condition_plot <- factor(
+  macro_data$condition,
+  levels = c("Control", "MCT-Water", "MCT-Blumeria"),
+  labels = c("Control", "MCT-Water", "MCT-*Blumeria*")
+)
+
+# Initial Subcluster UMAP Split
+DimPlot(
+  macro_data,
+  reduction = "umap.rpca",
+  split.by = "condition_plot",
+  label = TRUE
+) + 
+  coord_fixed(ratio = 1) +
+  theme(strip.text = ggtext::element_markdown(size = 12))
+```
+
+```{r}
+# 1. Join RNA layers across all split conditions
+DefaultAssay(macro_data) <- "RNA"
+macro_data <- JoinLayers(macro_data, assay = "RNA")
+
+# 2. Set active identity to res 0.3 to match your UMAP plot
+Idents(macro_data) <- "rpca_snn_res.0.3"
+
+# 3. Quick check for markers using resolution 0.3
+check_markers <- c(
+  "Lyve1", "Cd163", "Mertk",  # Resident
+  "Ccr2", "S100a8", "S100a9", # Recruited
+  "Mki67", "Top2a",           # Cycling / Proliferating
+  "Pecam1", "Col1a1", "Acta2" # Non-macrophage background
+)
+
+DotPlot(macro_data, features = check_markers, group.by = "rpca_snn_res.0.3") + 
+  RotatedAxis()
+
+# 4. Find top markers for subclusters 2, 3, and 4
+top_c2 <- FindMarkers(macro_data, ident.1 = 2, only.pos = TRUE, min.pct = 0.25)
+top_c3 <- FindMarkers(macro_data, ident.1 = 3, only.pos = TRUE, min.pct = 0.25)
+top_c4 <- FindMarkers(macro_data, ident.1 = 4, only.pos = TRUE, min.pct = 0.25)
+
+head(top_c2, 5)
+head(top_c3, 5)
+head(top_c4, 5)
+```
+```{r}
+# 1. Define markers (Top row: Resident | Bottom row: Recruited)
+markers_6 <- c("Lyve1", "Cd163", "Mertk", "Lyz2", "Alcam", "Plac8")
+
+# 2. Build FeaturePlot grid
+p_features <- FeaturePlot(
+  macro_data,
+  features = markers_6,
+  reduction = "umap.rpca",
+  pt.size = 0.3,
+  order = TRUE,
+  ncol = 3,
+  cols = c("#E0E0EC", "#0000D9"), # Light grey-lavender to deep blue
+  max.cutoff = "q99",
+  combine = TRUE
+) & 
+  coord_fixed(ratio = 1) & 
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    axis.line = element_blank(),
+    panel.border = element_blank(),
+    plot.title = element_text(face = "italic", hjust = 0.5, size = 14)
+  )
+
+p_features
+
+# Save plot
+# ggsave("04-results/macrophage_6gene_feature_plot.png", plot = p_features, width = 10, height = 5, dpi = 300)
+```
+
+```{r}
+# Set identity to resolution 0.3
+Idents(macro_data) <- "rpca_snn_res.0.3"
+
+# Map to binary Resident vs Recruited (mapping Cluster 4 proliferating to Resident)
+macro_data <- RenameIdents(
+  macro_data,
+  `0` = "Resident",
+  `1` = "Recruited",
+  `2` = "Recruited",
+  `3` = "Recruited",
+  `4` = "Resident" # Proliferating resident cells
+)
+
+macro_data$cell_type <- factor(Idents(macro_data), levels = c("Recruited", "Resident"))
+Idents(macro_data) <- "cell_type"
+```
+
+```{r}
+# Calculate Percent Abundance of Macrophages subclusters
+macro_cell_counts <- table(Idents(macro_data), macro_data$condition)
+macro_cell_pct <- prop.table(macro_cell_counts, margin = 2) * 100
+
+# Print percentages as a formatted table
+knitr::kable(round(macro_cell_pct, 2), caption = "--- PERCENTAGES BY GROUP ---")
+
+# Convert table into a long data.frame for ggplot
+df_props <- as.data.frame(macro_cell_pct)
+colnames(df_props) <- c("Cluster", "Condition", "Percentage")
+
+# Map plain text levels to formatted labels (prevents NAs!)
+df_props$Condition <- factor(
+  df_props$Condition, 
+  levels = c("Control", "MCT-Water", "MCT-Blumeria"),
+  labels = c("Control", "MCT-Water", "MCT-*Blumeria*")
+)
+
+df_props$Cluster <- factor(df_props$Cluster, levels = c("Recruited", "Resident"))
+```
+
+```{r}
+
+
+# 2. Build Top Plot (p_dim)
+p_dim <- DimPlot(
+  macro_data,
+  reduction = "umap.rpca", # FIXED: Changed from "umap" to "umap.rpca"
+  split.by = "condition_plot",
+  cols = c(
+    "Recruited" = "#C9B4D5",
+    "Resident"  = "#5A2A82"
+  ),
+  pt.size = 0.5,
+  label = FALSE
+) & 
+  coord_fixed(ratio = 1) & 
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    axis.line = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+    strip.background = element_blank(),
+    strip.text = ggtext::element_markdown(size = 14, face = "bold"),
+    legend.position = "none",
+    plot.margin = margin(t = 10, r = 10, b = 0, l = 10) # FIXED: Changed -200 to 0
+  ) &
+  ggtitle(NULL)
+
+# 3. Build Bottom Plot (p_bar)
+p_bar <- ggplot(df_props, aes(x = "1", y = Percentage, fill = Cluster)) +
+  geom_bar(
+    stat = "identity", 
+    width = 1, 
+    color = "black", 
+    linewidth = 0.3, 
+    position = position_stack(reverse = TRUE)
+  ) +
+  coord_flip(clip = "off") + 
+  facet_wrap(~ Condition, ncol = 3) + 
+  scale_fill_manual(
+    values = c(
+      "Recruited" = "#C9B4D5",
+      "Resident"  = "#5A2A82"
+    ),
+    breaks = c("Recruited", "Resident") 
+  ) +
+  geom_text(
+    aes(label = paste0(round(Percentage, 1), "%")), 
+    position = position_stack(reverse = TRUE, vjust = 0.5), 
+    size = 3.5, 
+    color = "black"
+  ) +
+  labs(title = "Relative Abundance (%)") +
+  theme_minimal() + 
+  theme(
+    plot.title       = element_text(hjust = 0.5, size = 12, margin = margin(b = 10)),
+    strip.background = element_blank(),
+    strip.text       = element_blank(),
+    panel.background = element_blank(),
+    plot.background  = element_blank(),
+    panel.grid       = element_blank(),
+    axis.title       = element_blank(), 
+    axis.text.x      = element_blank(),
+    axis.ticks.x     = element_blank(),
+    axis.text.y      = element_blank(),   
+    axis.ticks.y     = element_blank(),
+    legend.position  = "bottom",
+    legend.title     = element_blank(),
+    legend.text      = element_text(size = 12),
+    panel.spacing    = unit(2, "lines"), 
+    plot.margin      = margin(t = -15, r = 20, b = 10, l = 20)
+  )
+
+# 4. Combine with patchwork
+final_figure <- p_dim / p_bar + 
+  plot_layout(heights = c(6, 1))
+
+final_figure
+```
+
+
+```{r}
+p_dim <- DimPlot(
+  macro_data,
+  reduction = "umap",
+  split.by = "condition",
+  cols = c(
+    "Recruited" = "#C9B4D5",
+    "Resident" = "#5A2A82"),
+  pt.size = 0.5,
+  label = FALSE 
+) & 
+  coord_fixed(ratio = 1) & 
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    axis.line = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+    strip.text = ggtext::element_markdown(size = 14, face = "bold"),
+    legend.position = "none", # <- TURNED OFF!
+    plot.margin = margin(t=10,r=10,b=-200,l=10)
+  ) &
+  ggtitle(NULL)
+
+p_bar <- ggplot(df_props, aes(x = "1", y = Percentage, fill = Cluster)) +
+  # reverse = TRUE physically forces Recruited (Green) to plot from 0 (the Left side)
+  geom_bar(stat = "identity", width = 1, color = "black", linewidth = 0.3, 
+           position = position_stack(reverse = TRUE)) +
+  coord_flip(clip = "off") + 
+  facet_wrap(~ Condition, ncol = 3) + 
+  scale_fill_manual(
+    values = c(
+      "Recruited" = "#C9B4D5",
+      "Resident" = "#5A2A82"
+    ),
+    # This dictates the Legend order strictly (Green on left, Red on right)
+    breaks = c("Recruited", "Resident") 
+  ) +
+  geom_text(aes(label = paste0(round(Percentage, 1), "%")), 
+            # reverse = TRUE ensures the text perfectly aligns with the reversed bars
+            position = position_stack(reverse = TRUE, vjust = 0.5), 
+            size = 3.5, color = "black") +
+  labs(title="Relative Abundance (%)") +
+  theme_minimal() + 
+  theme(
+    # Center the title and add a little breathing room below it
+    plot.title = element_text(hjust = 0.5, size = 12, margin = margin(b = 10)),
+    
+    # Strip out backgrounds and axes (from your old code)
+    strip.background = element_blank(),
+    strip.text       = element_blank(),
+    panel.background = element_blank(),
+    plot.background  = element_blank(),
+    panel.grid       = element_blank(),
+    axis.title       = element_blank(), 
+    axis.text.x      = element_blank(),
+    axis.ticks.x     = element_blank(),
+    axis.text.y      = element_blank(),   
+    axis.ticks.y     = element_blank(),
+    
+    # Keep the legend at the bottom for this plot
+    legend.position  = "bottom",
+    legend.title     = element_blank(),
+    legend.text      = element_text(size = 12),
+    
+    # Keep panel spacing and your negative margin to pull it up to the UMAPs
+    panel.spacing    = unit(2, "lines"), 
+    plot.margin      = margin(t = -15, r = 20, b = 10, l = 20)
+  )
+
+# 3. Stack them
+final_figure <- p_dim / p_bar + 
+  plot_layout(heights = c(10, 1))
+
+final_figure
+```
+
+
+```{r}
+# ==============================================================================
+# 4. Clean Non-Macrophage / Spurious Clusters
+# ==============================================================================
+# Filter out unwanted clusters (e.g., retaining clusters 0, 1, and 2)
+macro_data <- subset(macro_data, idents = c("0", "1", "2"))
+macro_data$rpca_snn_res.0.1 <- droplevels(macro_data$rpca_snn_res.0.1)
+
+# Join RNA layers before running marker discovery or differential expression
+DefaultAssay(macro_data) <- "RNA"
+macro_data <- JoinLayers(macro_data, assay = "RNA")
+```
+
+```{r}
+# ==============================================================================
+# 5. Marker Evaluation & Conserved Markers
+# ==============================================================================
+macro_markers_cluster0 <- FindConservedMarkers(macro_data, ident.1 = "0", grouping.var = "condition")
+macro_markers_cluster1 <- FindConservedMarkers(macro_data, ident.1 = "1", grouping.var = "condition")
+macro_markers_cluster2 <- FindConservedMarkers(macro_data, ident.1 = "2", grouping.var = "condition")
+
+resident_markers <- c("Lyve1", "Cd163", "Mertk")
+classic_rec <- c("Ccr2", "S100a8", "S100a9")
+markers <- c(resident_markers, classic_rec)
+
+# DotPlot Marker Summary
+DotPlot(macro_data, features = markers) + RotatedAxis()
+
+# FeaturePlot Grid
+p_features <- FeaturePlot(
+  macro_data,
+  features = markers,
+  reduction = "umap.rpca",
+  pt.size = 0.3,
+  order = TRUE,
+  ncol = 3,
+  max.cutoff = "q99",
+  combine = TRUE
+) & 
+  coord_fixed(ratio = 1) & 
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    axis.line = element_blank(),
+    panel.border = element_blank(),
+    plot.title = element_text(face = "italic", hjust = 0.5, size = 14)
+  )
+
+p_features
+
+ggsave("04-results/macrophage_marker_plot.png", plot = p_features, width = 10, height = 5, dpi = 300)
+```
+
+
+```{r}
+Idents(macro_data) <- "RNA_snn_res.0.1" # set active resolution
+
+table(Idents(macro_data), macro_data$condition)
+```
+```{r}
+# 1. subset out the true macrophage clusters
+macro_data <- subset(macro_data, idents = c(0, 1, 2))
+# 2. Drop the empty Cluster 3 factor level from the object metadata
+macro_data$RNA_snn_res.0.1 <- droplevels(macro_data$RNA_snn_res.0.1)
+
+table(Idents(macro_data))
+table(Idents(macro_data), macro_data$condition)
+```
+
+```{r}
+macro_data <- JoinLayers(macro_data)
+
+macro_markers_cluster0  <- FindConservedMarkers(macro_data, ident.1 = 0,  grouping.var = "condition")
+macro_markers_cluster1 <- FindConservedMarkers(macro_data, ident.1 = 1, grouping.var = "condition")
+macro_markers_cluster2  <- FindConservedMarkers(macro_data, ident.1 = 2,  grouping.var = "condition")
+# macro_markers_cluster3 <- FindConservedMarkers(macro_data, ident.1 = 3, grouping.var = "condition")
+
+```
+```{r}
+macro_markers_cluster0
+macro_markers_cluster1
+macro_markers_cluster2
+# macro_markers_cluster3
+```
+
+
+```{r}
+# Define your markers of interest 
+resident_markers <- c("Lyve1", "Cd163", "Mertk")
+recruited_markers <- c("Lyz2", "Alcam", "Plac8")
+classic_rec <- c("Ccr2","S100a8","S100a9")
+# Visualize with DotPlot 
+DotPlot(macro_data, features = c(resident_markers,
+                                 recruited_markers,
+                                 classic_rec)) + 
+  RotatedAxis()
+
+```
+```{r}
+# 1. Define your markers (in order of how you want them to appear)
+markers <- c(
+  "Lyve1", "Cd163", "Mertk", # Top Row: Resident
+  # "Lyz2", "Alcam", "Plac8"   # Bottom Row: Recruited
+  "Ccr2","S100a8","S100a9"
+)
+
+# 2. Generate the perfectly symmetrical, standardized plot
+p <- FeaturePlot(
+  macro_data,          # Make sure you are using your subsetted object!
+  features = markers,
+  reduction = "umap",
+  pt.size = 0.3,
+  order = TRUE,
+  ncol = 3,                  # Forces 3 columns, creating a perfect 2x3 grid
+  # keep.scale = "all",        # Standardizes the color scale across all 6 plots
+  max.cutoff = "q99",        # Trims the top 1% of extreme outliers so the colors pop
+  combine = TRUE
+) & 
+  coord_fixed(ratio = 1) &   # Notice the '&' - this locks EVERY plot's axes perfectly
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    axis.line = element_blank(),   # This removes the ugly black L-brackets
+    panel.border = element_blank(),
+    plot.title = element_text(
+      face = "italic", 
+      hjust = 0.5, 
+      size = 14
+    )
+  )
+
+p
+
+ggsave("04-results/macrophage_marker_plot.png", plot = p, width = 10, height = 5, dpi = 300)
+```
+
+```{r}
+# Rename Clusters - needs to be verified that this is correct
+macro_data <- RenameIdents(
+  macro_data,
+  `0` = "Resident",
+  `1` = "Recruited",
+  `2` = "Recruited"
+)
+```
+
+```{r}
+# Calculate Percent Abundance of Macrophages subclusters
+macro_cell_counts <- table(Idents(macro_data), macro_data$condition)
+macro_cell_pct <- prop.table(macro_cell_counts, margin = 2) * 100
+
+# Print percentages as a second, distinct formatted table
+knitr::kable(round(macro_cell_pct, 2), caption = "--- PERCENTAGES BY GROUP ---")
+
+# Convert the table into a 'long' data.frame for ggplot
+df_props <- as.data.frame(macro_cell_pct)
+colnames(df_props) <- c("Cluster", "Condition", "Percentage")
+
+# Update this line to include the <i> tags!
+df_props$Condition <- factor(df_props$Condition, levels = c("Control", "MCT-Water", "MCT-<i>Blumeria</i>"))
+
+df_props$Cluster <- factor(df_props$Cluster, levels = c("Recruited", "Resident"))
+```
+
+```{r}
+p_dim <- DimPlot(
+  macro_data,
+  reduction = "umap",
+  split.by = "condition",
+  cols = c(
+    "Recruited" = "#C9B4D5",
+    "Resident" = "#5A2A82"),
+  pt.size = 0.5,
+  label = FALSE 
+) & 
+  coord_fixed(ratio = 1) & 
+  theme(
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    axis.line = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+    strip.text = ggtext::element_markdown(size = 14, face = "bold"),
+    legend.position = "none", # <- TURNED OFF!
+    plot.margin = margin(t=10,r=10,b=-200,l=10)
+  ) &
+  ggtitle(NULL)
+
+p_bar <- ggplot(df_props, aes(x = "1", y = Percentage, fill = Cluster)) +
+  # reverse = TRUE physically forces Recruited (Green) to plot from 0 (the Left side)
+  geom_bar(stat = "identity", width = 1, color = "black", linewidth = 0.3, 
+           position = position_stack(reverse = TRUE)) +
+  coord_flip(clip = "off") + 
+  facet_wrap(~ Condition, ncol = 3) + 
+  scale_fill_manual(
+    values = c(
+      "Recruited" = "#C9B4D5",
+      "Resident" = "#5A2A82"
+    ),
+    # This dictates the Legend order strictly (Green on left, Red on right)
+    breaks = c("Recruited", "Resident") 
+  ) +
+  geom_text(aes(label = paste0(round(Percentage, 1), "%")), 
+            # reverse = TRUE ensures the text perfectly aligns with the reversed bars
+            position = position_stack(reverse = TRUE, vjust = 0.5), 
+            size = 3.5, color = "black") +
+  labs(title="Relative Abundance (%)") +
+  theme_minimal() + 
+  theme(
+    # Center the title and add a little breathing room below it
+    plot.title = element_text(hjust = 0.5, size = 12, margin = margin(b = 10)),
+    
+    # Strip out backgrounds and axes (from your old code)
+    strip.background = element_blank(),
+    strip.text       = element_blank(),
+    panel.background = element_blank(),
+    plot.background  = element_blank(),
+    panel.grid       = element_blank(),
+    axis.title       = element_blank(), 
+    axis.text.x      = element_blank(),
+    axis.ticks.x     = element_blank(),
+    axis.text.y      = element_blank(),   
+    axis.ticks.y     = element_blank(),
+    
+    # Keep the legend at the bottom for this plot
+    legend.position  = "bottom",
+    legend.title     = element_blank(),
+    legend.text      = element_text(size = 12),
+    
+    # Keep panel spacing and your negative margin to pull it up to the UMAPs
+    panel.spacing    = unit(2, "lines"), 
+    plot.margin      = margin(t = -15, r = 20, b = 10, l = 20)
+  )
+
+# 3. Stack them
+final_figure <- p_dim / p_bar + 
+  plot_layout(heights = c(10, 1))
+
+final_figure
+
+ggsave("04-results/macrophage_stacked_plots.png", plot = final_figure, width = 10, height = 5, dpi = 300)
+```
+
+
+```{r}
+# Calculate Percent Abundance of Macrophages subclusters
+macro_cell_counts <- table(Idents(macro_data), macro_data$condition)
+macro_cell_pct <- prop.table(macro_cell_counts, margin = 2) * 100
+
+# Print percentages as a second, distinct formatted table
+knitr::kable(round(macro_cell_pct, 2), caption = "--- PERCENTAGES BY GROUP ---")
+
+# Convert the table into a 'long' data.frame for ggplot
+df_props <- as.data.frame(macro_cell_pct)
+colnames(df_props) <- c("Cluster", "Condition", "Percentage")
+
+# Update this line to include the <i> tags!
+df_props$Condition <- factor(df_props$Condition, levels = c("Control", "MCT-Water", "MCT-<i>Blumeria</i>"))
+
+df_props$Cluster <- factor(df_props$Cluster, levels = c("Recruited", "Resident"))
+```
+
+
+
+
+```{r}
+# Define clusters to REMOVE
+bad_clusters <- c(5, 6, 7)
+
+# Get all cells from bad clusters
+bad_cells <- unlist(lapply(bad_clusters, function(x) WhichCells(macro_data, idents = x)))
+
+# 4. Remove them ALL at once
+macro_data_2 <- macro_data[, !colnames(macro_data) %in% bad_cells]
+
+table(Idents(macro_data_2))
+```
+
+```{r}
+# 5. Clean up clusters & refresh UMAP
+
+macro_data_2 <- FindNeighbors(macro_data_2, reduction = "harmony", dims = 1:50)
+macro_data_2 <- FindClusters(macro_data_2, resolution = c(0.2, 0.3, 0.4))
+macro_data_2 <- RunUMAP(macro_data_2, reduction = "harmony", dims = 1:50)
+
+macro_data_2$condition <- factor(
+  macro_data_2$condition,
+  levels = c("Control", "MCT-Water", "MCT-Blumeria")
+)
+DimPlot(
+  macro_data_2,
+  reduction = "umap",
+  group.by = "condition",
+  split.by = "condition",
+  label = FALSE
+)
+
+DimPlot(
+  macro_data_2,
+  reduction = "umap",
+  group.by = "RNA_snn_res.0.3",
+  split.by = "condition",
+  label = TRUE
+)
+```
+
+```{r}
+table(Idents(macro_data_2))
+```
+
+```{r}
+# Define clusters to REMOVE
+bad_clusters <- c(4)
+
+# Get all cells from bad clusters
+bad_cells <- unlist(lapply(bad_clusters, function(x) WhichCells(macro_data_2, idents = x)))
+
+# 4. Remove them ALL at once
+macro_data_3 <- macro_data_2[, !colnames(macro_data_2) %in% bad_cells]
+
+table(Idents(macro_data_3))
+```
+
+```{r}
+# 5. Clean up clusters & refresh UMAP
+
+macro_data_3 <- FindNeighbors(macro_data_3, reduction = "harmony", dims = 1:50)
+macro_data_3 <- FindClusters(macro_data_3, resolution = c(0.2, 0.3, 0.4))
+macro_data_3 <- RunUMAP(macro_data_3, reduction = "harmony", dims = 1:50)
+
+macro_data_3$condition <- factor(
+  macro_data_3$condition,
+  levels = c("Control", "MCT-Water", "MCT-Blumeria")
+)
+DimPlot(
+  macro_data_3,
+  reduction = "umap",
+  group.by = "condition",
+  split.by = "condition",
+  label = FALSE
+)
+
+DimPlot(
+  macro_data_3,
+  reduction = "umap",
+  group.by = "RNA_snn_res.0.3",
+  split.by = "condition",
+  label = TRUE
+)
+```
+
+```{r}
+#Find markers
+# use RNA counts/normalized data for DE
+DefaultAssay(macro_data_3) <- "RNA"
+macro_data_3 <- JoinLayers(macro_data_3, assay = "RNA")
+
+Idents(macro_data_3) <- "RNA_snn_res.0.3"
+
+macro_markers_cluster0  <- FindConservedMarkers(macro_data_3, ident.1 = 0,  grouping.var = "condition")
+
+macro_markers_cluster1 <- FindConservedMarkers(macro_data_3, ident.1 = 1, grouping.var = "condition")
+
+macro_markers_cluster2  <- FindConservedMarkers(macro_data_3, ident.1 = 2,  grouping.var = "condition")
+```
+
+```{r}
+#Relative quantification 
+
+# Store renamed Idents in metadata column
+macro_data$cell_type <- Idents(macro_data)
+
+# Set the desired order of cell types
+celltype_order <- c(
+  "0", 
+  "1", 
+  "2"
+)
+
+# Define colors matching celltype_order 
+cell_cols <- c(
+  "0" = "#BA1C30",
+  "1"    = "#5FA641", 
+  "2"      = "#702C8C"
+)
+
+# Make cell_type a factor with that order
+macro_data$cell_type <- factor(
+  macro_data$cell_type,
+  levels = celltype_order
+)
+
+plot_order <- rev(celltype_order)  # Reverse for ggplot/barplot
+# Set Idents and cell_type with plot order
+Idents(macro_data) <- factor(macro_data$cell_type, levels = plot_order)
+macro_data$cell_type <- factor(macro_data$cell_type, levels = plot_order)
+# Now cell_types and plots follow your desired order
+cell_types <- levels(Idents(macro_data))
+
+origin_x <- -15
+origin_y <- -15
+len      <- 5   # length of mini-axes in UMAP units
+
+mini_axes <- data.frame(
+  x    = c(origin_x, origin_x),
+  y    = c(origin_y, origin_y),
+  xend = c(origin_x + len, origin_x),
+  yend = c(origin_y,        origin_y + len)
+)
+# Use same palette in UMAP
+p_umap <- DimPlot(
+  macro_data,
+  reduction  = "umap",
+  split.by   = "condition",
+  # label      = TRUE,
+  label      = FALSE,
+  label.size = 8,
+  cols       = cell_cols          # <— key line
+) +
+  NoGrid() + 
+  # NoLegend() +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line   = element_blank(),
+    axis.ticks  = element_blank(),
+    axis.text   = element_blank(),
+    axis.title  = element_blank(),
+    plot.margin = margin(t = 5, r = 5, b = 5, l = 30),
+    legend.text = element_text(size = 20)
+  ) +
+  geom_segment(
+    data = mini_axes,
+    aes(x = x, y = y, xend = xend, yend = yend),
+    inherit.aes = FALSE,
+    arrow = arrow(type = "closed", length = unit(3, "pt")),
+    linewidth = 0.4
+  ) +
+  annotate("text",
+           x = origin_x + len, y = origin_y,
+           label = "UMAP1", vjust = 1.5, size = 3) +
+  annotate("text",
+           x = origin_x - 0.25, y = origin_y + len,
+           label = "UMAP2", hjust = 0.5, angle = 90, size = 3)
+
+# counts per cell type per condition
+tab_counts <- table(
+  CellType  = Idents(macro_data),
+  Condition = macro_data$condition
+)
+
+# relative proportions within each condition (columns sum to 1)
+tab_prop <- prop.table(tab_counts, margin = 2)
+df_prop <- as.data.frame(tab_prop) %>%
+  dplyr::rename(Proportion = Freq)
+
+p_bar <- ggplot(df_prop,
+                aes(x = 1, y = Proportion, fill = CellType)) +
+  geom_col(position = "fill", color = "black", width = 1) +
+  coord_flip() +
+  facet_wrap(~ Condition, nrow = 1) +
+  scale_fill_manual(values = cell_cols, guide = "none") +
+  xlab(NULL) +   # now appears above the bars
+  ylab(NULL) +
+  theme_minimal() +
+  labs(title = "Relative Abundance (%)") +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    strip.background = element_blank(),
+    strip.text       = element_blank(),
+    panel.background = element_blank(),
+    plot.background  = element_blank(),
+    panel.grid       = element_blank(),
+    axis.text.x      = element_blank(),  # keep digits hidden
+    axis.ticks.x     = element_blank(),
+    axis.text.y      = element_blank(),   
+    axis.ticks.y     = element_blank()
+  )
+
+# plot combined graphs
+macro_p_combined <- p_umap / p_bar + plot_layout(heights = c(12, 1))
+
+print(macro_p_combined)
+```
+
+```{r}
+#Begin analysis of DE genes
+
+#Consolidated Pseudobulking and DESeq2 Function
+run_pseudobulk_deg_macro <- function(seu_obj, cell_type, min_counts = 10, alpha = 0.05,
+                               plot_title = NULL, save_results = FALSE) {
+  
+  # Set assay to RNA for raw counts
+  DefaultAssay(seu_obj) <- "RNA"
+  
+  # Subset to specified cell type
+  cells <- WhichCells(seu_obj, idents = cell_type)
+  if (length(cells) == 0) {
+    stop(paste("No cells found for cell type:", cell_type))
+  }
+  
+  seu_subset <- subset(seu_obj, cells = cells)
+  cat("Analyzing", length(cells), "cells for", cell_type, "\n") # look at, maybe remove
+  
+  # Pseudobulk Matrix by sample (orig.ident)
+  cts <- AggregateExpression(seu_subset, assays = "RNA", group.by = "orig.ident",
+                             slot = "counts", return.seurat = FALSE)
+  cts <- cts$RNA
+  
+  # Prepare Metadata
+  colData <- data.frame(samples = colnames(cts)) %>%
+    mutate(
+      condition = case_when(
+        str_detect(samples, "Blumeria") ~ "MCT-Blumeria",
+        str_detect(samples, "Water") ~ "MCT-Water",
+        str_detect(samples, "Control") ~ "Control"
+      )
+    ) %>%
+    column_to_rownames(var = "samples")
+  
+  # Create DESeq2 object
+  dds <- DESeqDataSetFromMatrix(
+    countData = cts,
+    colData = colData,
+    design = ~ condition)
+  
+  # Filter low-count genes
+  keep <- rowSums(counts(dds)) >= min_counts
+  dds <- dds[keep, ]
+  cat("Filtered to", nrow(dds), "genes (min total counts =", min_counts, ")\n")
+  
+  # Set reference level 
+  dds$condition <- relevel(dds$condition, ref = "Control")
+  
+  # Run DESeq2
+  dds <- DESeq(dds)
+  
+  # Extract contrasts
+  res_water_vs_ctrl <- results(dds, contrast = c("condition", "MCT-Water", "Control"),
+                               alpha = alpha)
+  res_blum_vs_ctrl <- results(dds, contrast = c("condition", "MCT-Blumeria", "Control"),
+                              alpha = alpha)
+  res_blum_vs_water <- results(dds, contrast = c("condition", "MCT-Blumeria", "MCT-Water"), 
+                               alpha = alpha)
+  res_water_vs_blum <- results(dds, contrast = c("condition", "MCT-Water", "MCT-Blumeria"),
+                               alpha = alpha)
+  
+  # Print summaries
+  cat("\n=== DESeq2 Results Summary for", cell_type, "===\n")
+  cat("Water vs Control:\n"); summary(res_water_vs_ctrl)
+  cat("\nBlumeria vs Control:\n"); summary(res_blum_vs_ctrl)
+  cat("\nBlumeria vs Water:\n"); summary(res_blum_vs_water)
+  cat("\nWater vs Blumeria:\n"); summary(res_water_vs_blum)
+  
+  # Normalize data for PCA
+  # rld <- vst(dds, blind = FALSE)
+  
+  # Generate plots
+  # title <- ifelse(is.null(plot_title), cell_type, plot_title)
+  
+  # p_pca <- plotPCA(rld, intgroup = "condition") +
+  # stat_ellipse(level = 0.95, alpha = 0.3, geom = "polygon") +
+  # ggtitle(paste("Pseudoulk PCA:", title))
+  
+  # p_ma_water <- plotMA(res_water_vs_ctrl) + ggtitle("MA: Water vs Control")
+  # p_ma_water_blum <- plotMA(res_water_vs_blum) + ggtitle("MA: Water vs Blumeria")
+  
+  # Display plots
+  # print(p_pca)
+  # print(p_ma_water)
+  # print(p_ma_water_blum)
+  
+  # Save results if requested
+  if (save_results) {
+    results_list <- list(
+      water_vs_ctrl = res_water_vs_ctrl,
+      blum_vs_ctrl = res_blum_vs_ctrl,
+      blum_vs_water = res_blum_vs_water,
+      water_vs_blum = res_water_vs_blum
+      # dds = dds
+      # rld = rld
+    )
+    
+    filename <- paste0("macro_DEG_", gsub("[^A-Za-z0-9]", "_", cell_type), ".rds")
+    saveRDS(results_list, file = paste0("./03-analysis/", filename))
+    cat("Results saved to:", filename, "\n")
+    
+  }
+  
+  # Return results
+  return(
+    results <- list(
+      water_vs_ctrl = res_water_vs_ctrl,
+      blum_vs_ctrl = res_blum_vs_ctrl,
+      blum_vs_water = res_blum_vs_water,
+      water_vs_blum = res_water_vs_blum,
+      dds = dds
+      # rld = rld
+    )
+  )
+}
+```
+
+```{r}
+# Run DSEq2 on all cell types for macrophages
+
+macro_deg_results <- list()
+cell_types <- levels(macro_data)  
+for (cell_type in cell_types) {
+  cat("\\\\n=== Processing", cell_type, "===\\\\n")
+  macro_deg_results[[cell_type]] <- run_pseudobulk_deg_macro(macro_data, cell_type, 
+                                                 alpha = 0.1, save_results = FALSE)
+}
+```
+
+```{r}
+# Extract significant DE gene counts
+macro_sig_counts <- data.frame(
+  cell_type = character(),
+  contrast = character(),
+  upregulated = numeric(),
+  downregulated = numeric()
+)
+
+for (cell_type in cell_types) {
+  res <- macro_deg_results[[cell_type]]
+  
+  # Water vs Control
+  sig_up_water <- sum(res$water_vs_ctrl$padj < 0.2 & res$water_vs_ctrl$log2FoldChange > 0, na.rm = TRUE)
+  sig_down_water <- sum(res$water_vs_ctrl$padj < 0.2 & res$water_vs_ctrl$log2FoldChange < 0, na.rm = TRUE)
+  
+  # Water vs Blumeria
+  sig_up_water_blum <- sum(res$water_vs_blum$padj < 0.2 & res$water_vs_blum$log2FoldChange > 0, na.rm = TRUE)
+  sig_down_water_blum <- sum(res$water_vs_blum$padj < 0.2 & res$water_vs_blum$log2FoldChange < 0, na.rm = TRUE)
+  
+  macro_sig_counts <- rbind(macro_sig_counts, data.frame(
+    cell_type = cell_type,
+    contrast = "Water vs Ctrl",
+    upregulated = sig_up_water,
+    downregulated = sig_down_water
+  ))
+  
+  macro_sig_counts <- rbind(macro_sig_counts, data.frame(
+    cell_type = cell_type,
+    contrast = "Water vs Blumeria",
+    upregulated = sig_up_water_blum,
+    downregulated = sig_down_water_blum
+  ))
+}
+
+# Create bar plot
+macro_sig_counts_long <- macro_sig_counts %>%
+  pivot_longer(cols = c(upregulated, downregulated), 
+               names_to = "direction", values_to = "count")
+
+# Use your cell type order and colors
+macro_sig_counts_long$cell_type <- factor(macro_sig_counts_long$cell_type, levels = rev(cell_types))
+macro_sig_counts_long$direction <- factor(macro_sig_counts_long$direction, 
+                                    levels = c("upregulated", "downregulated"))
+macro_sig_counts_long$contrast <- factor(macro_sig_counts_long$contrast, 
+                                   levels = c("Water vs Ctrl", 
+                                              "Water vs Blumeria"
+                                   ))
+
+macro_p_sig <- ggplot(macro_sig_counts_long, aes(x = cell_type, y = count, fill = direction)) +
+  geom_col(position = "dodge") +
+  facet_wrap(~ contrast, scales = "free_y", ncol = 3) +
+  scale_fill_manual(values = c("upregulated" = "#E31A1C", "downregulated" = "#1F78B4")) +
+  labs(title = "Significant DE Genes (padj < 0.2) Across Cell Types",
+       x = "Cell Type", y = "Number of DE Genes",
+       fill = "Direction") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "bottom")
+
+print(macro_p_sig)
+```
+
+```{r}
+#Get DE genes for all macrophage subclusters
+run_pseudobulk_deg_macro(macro_data, "0", alpha = 0.2, save_results = TRUE)
+run_pseudobulk_deg_macro(macro_data, "1", alpha = 0.2, save_results = TRUE)
+run_pseudobulk_deg_macro(macro_data, "2", alpha = 0.2, save_results = TRUE)
+```
+
+```{r}
+# ---- Macro cluster 0 ----
+macro_zero_results <- readRDS("./03-analysis/macro_DEG_0.rds")
+
+macro_zero_gsea_res <- analyze_celltype_gsea(macro_zero_results, "0")
+
+macro_zero_gsea_df <- as.data.frame(macro_zero_gsea_res$gsea)
+head(macro_zero_gsea_df)
+write.csv(
+  macro_zero_gsea_df,
+  file = "./macro_0_GSEA_GO.csv",
+  row.names = FALSE
+)
+```
+
+```{r}
+# ---- Macro cluster 1 ----
+macro_one_results <- readRDS("./03-analysis/macro_DEG_1.rds")
+
+macro_one_gsea_res <- analyze_celltype_gsea(macro_one_results, "1")
+
+macro_one_gsea_df <- as.data.frame(macro_one_gsea_res$gsea)
+head(macro_one_gsea_df)
+write.csv(
+  macro_one_gsea_df,
+  file = "./macro_1_GSEA_GO.csv",
+  row.names = FALSE
+)
+```
+
+```{r}
+# ---- Macro cluster 2 ----
+macro_two_results <- readRDS("./03-analysis/macro_DEG_2.rds")
+
+macro_two_gsea_res <- analyze_celltype_gsea(macro_two_results, "2")
+
+macro_two_gsea_df <- as.data.frame(macro_two_gsea_res$gsea)
+head(macro_two_gsea_df)
+write.csv(
+  macro_two_gsea_df,
+  file = "./macro_2_GSEA_GO.csv",
+  row.names = FALSE
+)
+```
+

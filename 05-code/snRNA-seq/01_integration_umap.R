@@ -11,8 +11,18 @@ library(DESeq2)
 library(tidyverse)
 library(patchwork)
 
+# Set R's global seed
+set.seed(42)
+
 # Load processed seurat object
-seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration.rds")
+# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_ccreg.rds")
+seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_no_mt_filter.rds")
+
+
+ElbowPlot(
+  seu_rpca,
+  ndims = 50
+)
 
 # Integrate with RPCA
 seu_rpca <- IntegrateLayers(
@@ -21,20 +31,24 @@ seu_rpca <- IntegrateLayers(
   orig.reduction = "pca",
   new.reduction = "integrated.rpca",
   assay = "RNA",
+  dims = 1:20,
   verbose = FALSE
 )
+
+saveRDS(seu_rpca,"03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
+seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
 
 seu_rpca <- FindNeighbors(
   seu_rpca,
   reduction = "integrated.rpca",
   dims = 1:20,
-  graph.name = "rpca_snn"
+  graph.name = c("rpca_nn", "rpca_snn")
 )
 
 seu_rpca <- FindClusters(
   seu_rpca,
   graph.name = "rpca_snn",
-  resolution = c(0.2,0.3,0.4,0.5,0.6)
+  resolution = c(0.1, 0.2, 0.3, 0.4, 0.5)
 )
 
 seu_rpca <- RunUMAP(
@@ -55,7 +69,7 @@ DimPlot(
 DimPlot(
   seu_rpca,
   reduction = "umap.rpca",
-  group.by = "rpca_snn_res.0.6",
+  group.by = "rpca_snn_res.0.5",
   split.by = "condition",
   label = TRUE
 )
@@ -65,6 +79,8 @@ DimPlot(
 DefaultAssay(seu_rpca) <- "RNA"
 seu_rpca <- JoinLayers(seu_rpca, assay = "RNA")
 
-Idents(seu_rpca) <- "rpca_snn_res.0.6"
+Idents(seu_rpca) <- "rpca_snn_res.0.3"
 
-saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca.rds")
+# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca.rds")
+saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca_no_mt_filter.rds")
+# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca_ccreg.rds")

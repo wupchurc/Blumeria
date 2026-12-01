@@ -16,7 +16,7 @@ library(patchwork)
 library(ggtext)
 
 # 1. Load Data & Ensure Ordering ----
-seu_clean <- readRDS("03-analysis_scratch/seu_annotated.rds")
+seu_clean <- readRDS("03-analysis_scratch/seu_annotated_no_mt_filter.rds")
 
 # Lock the condition levels so the facets and bars are ordered correctly
 seu_clean$condition <- factor(
@@ -24,36 +24,81 @@ seu_clean$condition <- factor(
   levels = c("Control", "MCT-Water", "MCT-Blumeria")
 )
 
-# Initialize standard cell types from manual annotations
-Idents(seu_clean) <- "manual_annotation"
-seu_clean$cell_type <- Idents(seu_clean)
-
 # 2. Define Plot Aesthetics (Order, Colors, Abbreviations) ----
 celltype_order <- c(
-  "Cardiomyocyte", "Fibroblast", "Macrophage", "Monocyte",
-  "Dendritic Cell", "Neutrophil", "T Cell", "B Cell", "NK Cell",
-  "Pericyte", "Vascular EC", "Endocardial EC", "Lymphatic EC",
+  "Cardiomyocyte",
+  "Fibroblast",
+  "Macrophage",
+  "Monocyte",
+  "Dendritic cell",
+  "Neutrophil",
+  "T cell",
+  "B cell",
+  "NK cell",
+  "Pericyte",
+  "Vascular smooth muscle cell",
+  "Vascular EC",
+  "Endocardial EC",
+  "Lymphatic EC",
+  # "Mesothelial cell",
   "Neuronal"
 )
 
 cell_cols <- c(
-  "Cardiomyocyte"  = "#BA1C30", "Fibroblast"     = "#5FA641", 
-  "Macrophage"     = "#702C8C", "Monocyte"       = "#CC79A7",
-  "Dendritic Cell" = "#D06B70", "Neutrophil"     = "#D55E00",
-  "T Cell"         = "#999999", "B Cell"         = "#4DAF4A", 
-  "NK Cell"        = "#377EB8", "Pericyte"       = "#0072B2",
-  "Vascular EC"    = "#F0E442", "Endocardial EC" = "#009E73",
-  "Lymphatic EC"   = "#56B4E9", "Neuronal"       = "#E69F00"
+  "Cardiomyocyte"               = "#BA1C30",
+  "Fibroblast"                  = "#5FA641",
+  
+  # Myeloid cells
+  "Macrophage"                  = "#702C8C",
+  "Monocyte"                    = "#B565A7",
+  "Dendritic cell"              = "#D06B70",
+  "Neutrophil"                  = "#D55E00",
+  
+  
+  "T cell"                      = "#2878B5",
+  "B cell"                      = "#159895",
+  "NK cell"                     = "#6675CF",
+  
+  # Mural cells
+  "Pericyte"                    = "#967B48",
+  "Vascular smooth muscle cell" = "#A65A31",
+  
+  # Endothelial cells
+  "Vascular EC"                 = "#D9B800",
+  "Endocardial EC"              = "#009E73",
+  "Lymphatic EC"                = "#56B4E9",
+  
+  # "Mesothelial cell"            = "#E78AC3",
+  "Neuronal"                    = "#555555"
 )
 
+
 cell_abbr <- c(
-  "Cardiomyocyte"  = "CM",      "Fibroblast"     = "FB",
-  "Macrophage"     = "M\u03A6", "Monocyte"       = "Mono",
-  "Dendritic Cell" = "DC",      "Neutrophil"     = "Neu",
-  "T Cell"         = "T",       "B Cell"         = "B",
-  "NK Cell"        = "NK",      "Pericyte"       = "Peri",
-  "Vascular EC"    = "V EC",     "Endocardial EC" = "E EC",
-  "Lymphatic EC"   = "L EC",     "Neuronal"       = "Neur"
+  "Cardiomyocyte"  = "CM",      
+  "Fibroblast"     = "FB",
+  "Macrophage"     = "M\u03A6", 
+  "Monocyte"       = "Mono",
+  "Dendritic cell" = "DC",      
+  "Neutrophil"     = "Neu",
+  "T cell"         = "T",       
+  "B cell"         = "B",
+  "NK cell"        = "NK",      
+  "Pericyte"       = "Peri",
+  "Vascular smooth muscle cell" = "VSMC",
+  "Vascular EC"    = "V EC",     
+  "Endocardial EC" = "E EC",
+  "Lymphatic EC"   = "L EC", 
+  # "Mesothelial cell"            = "Meso",
+  "Neuronal"       = "Neur"
+)
+
+stopifnot(setequal(names(cell_cols), celltype_order))
+stopifnot(setequal(names(cell_abbr), celltype_order))
+# stopifnot(!anyNA(cell_cols_abbr))
+
+seu_clean$cell_type <- factor(
+  as.character(seu_clean$manual_annotation),
+  levels = celltype_order
 )
 
 # Reverse standard order so items stack predictably in ggplot bars
@@ -214,55 +259,6 @@ df_bar_data <- df_condition_stats %>%
   ) %>%
   ungroup()
 
-# Generate staggered label positions to prevent text overlap in the bar chart
-# df_labels <- df_bar_data %>% 
-  # group_by(Condition) %>%
-  # arrange(Condition, midpoint) %>% 
-  # mutate(
-    # label_pos = seq(0.0, 0.88, length.out = n()),
-    # v_pos = case_when(
-      # row_number() %% 3 == 1 ~ 0.65, 
-      # row_number() %% 3 == 2 ~ 0.40, 
-      # row_number() %% 3 == 0 ~ 0.15  
-    # )
-  # ) %>%
-  # ungroup()
-# # Map cell types into a strict 3-Column x 5-Row Matrix below each bar
-# df_labels <- df_bar_data %>% 
-#   group_by(Condition) %>%
-#   # Ensure items follow celltype_order top-to-bottom, left-to-right
-#   mutate(type_order = match(as.character(CellType), celltype_order)) %>%
-#   arrange(Condition, type_order) %>%
-#   mutate(
-#     idx     = row_number(),
-#     # 3 Columns: Col 1 (1..5), Col 2 (6..10), Col 3 (11..14)
-#     col_num = ((idx - 1) %/% 5) + 1,
-#     row_num = ((idx - 1) %% 5) + 1,
-#     
-#     # Fixed Column Coordinates (Horizontal spacing across facet)
-#     grid_col_point = case_when(
-#       col_num == 1 ~ 0.01,
-#       col_num == 2 ~ 0.35,
-#       col_num == 3 ~ 0.68
-#     ),
-#     grid_col_text = grid_col_point + 0.035,
-#     
-#     # Fixed Row Coordinates (Vertical spacing below the bar)
-#     grid_row = case_when(
-#       row_num == 1 ~ 0.65,
-#       row_num == 2 ~ 0.48,
-#       row_num == 3 ~ 0.31,
-#       row_num == 4 ~ 0.14,
-#       row_num == 5 ~ -0.03
-#     )
-#   ) %>%
-#   ungroup()
-
-# Map 14 cell types into a 4-Column Grid (Filled ROW BY ROW)
-# Row 1: CM, FB, MФ, Mono
-# Row 2: DC, Neu, T, B
-# Row 3: NK, Peri, vEC, eEC
-# Row 4: lEC, Neur
 df_labels <- df_bar_data %>% 
   group_by(Condition) %>%
   mutate(type_order = match(as.character(CellType), celltype_order)) %>%
@@ -362,7 +358,7 @@ p_final <- p_umap_split / p_bar + plot_layout(heights = c(5, 1))
 
 # Save the split panel exactly as before
 ggsave(
-  filename = "04-results/umap_rel_abundance.png",
+  filename = "04-results/umap_rel_abundance-2.png",
   plot     = p_final,
   width    = 24,    
   height   = 10,
@@ -372,7 +368,7 @@ ggsave(
 
 # Save the combined UMAP independently, mathematically matched to a single split panel
 ggsave(
-  filename = "04-results/umap_combined.png",
+  filename = "04-results/umap_combined-2.png",
   plot     = p_umap_combined,
   width    = 8,       # 24 inches total width / 3 panels = 8 inches wide
   height   = 8.33,    # 10 inches total height * (5/6 ratio for top panel) = 8.33 inches high
@@ -420,7 +416,7 @@ for (col in sample_cols) {
 
 # 3. Combine and export cleanly ordered table
 master_table_final <- bind_rows(master_table, total_row)
-write.csv(master_table_final, "04-results/Supplementary_Table_Nuclei_Counts_per_CellType.csv", row.names = FALSE)
+write.csv(master_table_final, "04-results/Supplementary_Table_Nuclei_Counts_per_CellType-2.csv", row.names = FALSE)
 
 # Export updated seurat object ----
 saveRDS(seu_clean, "03-analysis_scratch/seu_after_visualization.rds")

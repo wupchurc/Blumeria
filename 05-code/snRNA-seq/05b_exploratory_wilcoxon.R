@@ -147,6 +147,7 @@ create_ma_plot <- function(deg_results, cell_types, contrast_name, padj_thresh =
 # 6. Generate Plots
 p_water_blum <- create_ma_plot(deg_results, rev(cell_types), "MCT-Water vs MCT-Blumeria", padj_thresh = 0.05)
 p_water_ctrl <- create_ma_plot(deg_results, rev(cell_types), "MCT-Water vs Control", padj_thresh = 0.05)
+p_blum_ctrl <- create_ma_plot(deg_results, rev(cell_types), "MCT-Blumeria vs Control", padj_thresh = 0.05)
 p_combined <- (p_water_ctrl | p_water_blum)
 
 # Setup layout margins and turn off clipping so right-side text (UP/DOWN) renders outside the bounds
@@ -156,6 +157,9 @@ p_combined <- p_combined +
 
 # Export combined and individual plots
 ggsave("04-results/Differential_Expression_Plot_Wilcox.png", plot = p_combined, width = 16, height = 7, units = "in", dpi = 300)
+ggsave("04-results/Differential_Expression_Plot_Wilcox_water_vs_blum.png", plot = p_water_blum, width = 7, height = 4, units = "in", dpi = 300)
+ggsave("04-results/Differential_Expression_Plot_Wilcox_water_vs_ctrl.png", plot = p_water_ctrl, width = 7, height = 4, units = "in", dpi = 300)
+ggsave("04-results/Differential_Expression_Plot_Wilcox_blum_vs_ctrl.png", plot = p_blum_ctrl, width = 7, height = 4, units = "in", dpi = 300)
 
 # ==============================================================================
 # 7. Export Targeted ShinyGO Gene Lists (MCT-Water vs MCT-Blumeria)

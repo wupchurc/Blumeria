@@ -24,13 +24,14 @@ library(msigdbr)
 # Define all target cell types and load their pseudobulk DESeq2 results
 cell_types <- c(
   "Cardiomyocyte", "Fibroblast", "Macrophage", "Monocyte",
-  "Dendritic Cell", "Neutrophil", "T Cell", "B Cell", "NK Cell",
-  "Pericyte", "Vascular EC", "Endocardial EC", "Lymphatic EC",
+  "Dendritic_cell", "Neutrophil", "T_cell", "B_cell", "NK_cell",
+  "Pericyte", "Vascular_EC", "Endocardial_EC", "Lymphatic_EC",
   "Neuronal"
 )
 
 deg_data <- lapply(cell_types, function(ct) {
-  file_path <- sprintf("03-analysis_scratch/DEG_%s.rds", ct)
+  # file_path <- sprintf("03-analysis_scratch/DEG_%s.rds", ct)
+  file_path <- sprintf("scratch/snRNA-seq/DEG_%s.rds", ct)
   if (file.exists(file_path)) {
     readRDS(file_path)
   } else {
@@ -228,10 +229,30 @@ for (ct in names(deg_data)) {
     p_down <- plot_gsea(gsea_res, top_n = NULL, direction = "down", 
                         plot_title = sprintf("%s: Suppressed Pathways", ct))
     
-    # Save UP plot
-    if (!is.null(p_up) && !is.null(p_up$data) && nrow(p_up$data) > 0) {
-      all_plots[[paste0(ct, "_up")]] <- p_up
+    # Check if plots contain data
+    has_up   <- !is.null(p_up)   && !is.null(p_up$data)   && nrow(p_up$data) > 0
+    has_down <- !is.null(p_down) && !is.null(p_down$data) && nrow(p_down$data) > 0
+    
+    # 1. Save Combined Plot (p_both) if BOTH upregulated and downregulated pathways exist
+    if (has_up && has_down) {
+      p_both <- (p_up / p_down) + 
+        plot_layout(heights = c(nrow(p_up$data), nrow(p_down$data)))
       
+      both_height <- ((nrow(p_up$data) + nrow(p_down$data)) * 0.35) + 2.8
+      
+      ggsave(
+        filename = sprintf("04-results/%s_Combined_Pathways.png", clean_ct_name),
+        plot     = p_both,
+        width    = 8.5,
+        height   = both_height,
+        units    = "in",
+        dpi      = 300
+      )
+    }
+    
+    # 2. Save individual UP plot
+    if (has_up) {
+      all_plots[[paste0(ct, "_up")]] <- p_up
       up_height <- (nrow(p_up$data) * 0.35) + 1.4
       
       ggsave(
@@ -244,10 +265,9 @@ for (ct in names(deg_data)) {
       )
     }
     
-    # Save DOWN plot
-    if (!is.null(p_down) && !is.null(p_down$data) && nrow(p_down$data) > 0) {
+    # 3. Save individual DOWN plot
+    if (has_down) {
       all_plots[[paste0(ct, "_down")]] <- p_down
-      
       down_height <- (nrow(p_down$data) * 0.35) + 1.4
       
       ggsave(
@@ -259,6 +279,7 @@ for (ct in names(deg_data)) {
         dpi      = 300
       )
     }
+    
   } else {
     message(sprintf("No significant Hallmark pathways found for %s.", ct))
   }
@@ -284,28 +305,35 @@ if (length(all_plots) > 0) {
   calc_height <- max(8, total_pathways * 0.3 + 3)
   
   # Save as PNG
-  ggsave(
-    filename = "04-results/Figure_Pathway_Analysis_GSEA_BlumVsWater.png", 
-    plot     = final_figure, 
-    width    = 10, 
-    height   = calc_height, 
-    units    = "in", 
-    dpi      = 300
-  )
-  
+  # # ggsave(
+  #   filename = "04-results/Figure_Pathway_Analysis_GSEA_BlumVsWater.png", 
+  #   plot     = final_figure, 
+  #   width    = 10, 
+  #   height   = calc_height, 
+  #   units    = "in", 
+  #   dpi      = 300
+  # )
+  # 
   # Save as PDF for publication
   ggsave(
     filename = "04-results/Figure_Pathway_Analysis_GSEA_BlumVsWater.pdf", 
     plot     = final_figure, 
     width    = 10, 
     height   = calc_height, 
-    units    = "in"
+    units    = "in",
+    limitsize = FALSE
   )
 }
 
 # Summary Dotplot ----
 # 1. Extract and combine pathways from GSEA results list
-target_cts <- c("Cardiomyocyte", "Fibroblast", "Macrophage", "Pericyte")
+target_cts <- c(
+  "Cardiomyocyte",
+  "Fibroblast",
+  "Macrophage",
+  "T_cell",
+  "Vascular_EC"
+)
 
 desired_order <- c(
   # Inflammatory
@@ -316,17 +344,20 @@ desired_order <- c(
   "Il6 Jak Stat3 Signaling", 
   "Il2 Stat5 Signaling",
   
-  # Proliferation & Remodeling
-  "G2m Checkpoint",
-  "Epithelial Mesenchymal Transition",
+  # Remodeling
+  "Epithelial Mesenchymal Transition"
   
-  # Cell Stress & Survival
-  "P53 Pathway",
-  "Apoptosis",
-  
-  # Metabolism
-  "Oxidative Phosphorylation",
-  "Glycolysis"
+  # # Proliferation & Remodeling
+  # "G2m Checkpoint",
+  # "Epithelial Mesenchymal Transition",
+  # 
+  # # Cell Stress & Survival
+  # "P53 Pathway",
+  # "Apoptosis",
+  # 
+  # # Metabolism
+  # "Oxidative Phosphorylation",
+  # "Glycolysis"
 )
 
 df_combined <- bind_rows(lapply(target_cts, function(ct) {
@@ -346,7 +377,7 @@ df_faceted <- df_combined %>%
                        "Il6 Jak Stat3 Signaling", "Il2 Stat5 Signaling") ~ "Inflammatory",
     
     Description %in% c("G2m Checkpoint", 
-                       "Epithelial Mesenchymal Transition") ~ "Proliferation & Remodeling",
+                       "Epithelial Mesenchymal Transition") ~ "Remodeling",
     
     Description %in% c("P53 Pathway", 
                        "Apoptosis") ~ "Cell Stress & Survival",
@@ -357,7 +388,8 @@ df_faceted <- df_combined %>%
   # Set Category factor levels (defines order of facet boxes from top to bottom)
   mutate(Category = factor(Category, levels = c(
     "Inflammatory", 
-    "Proliferation & Remodeling", 
+    # "Proliferation & Remodeling", 
+    "Remodeling",
     "Cell Stress & Survival", 
     "Metabolism"
   ))) %>%
@@ -376,6 +408,15 @@ ggplot(df_faceted, aes(x = Cell_Type, y = Description, size = -log10(p.adjust), 
     limits = c(-2.5, 2.5),
     breaks = c(-2, -1, 0, 1, 2),
     labels = c("-2.0", "-1.0", "0", "+1.0", "+2.0")
+  ) +
+  scale_x_discrete(
+    labels = c(
+      "Cardiomyocyte" = "Cardiomyocyte",
+      "Fibroblast" = "Fibroblast",
+      "Macrophage" = "Macrophage",
+      "T_cell" = "T cell",
+      "Vascular_EC" = "Vascular EC"
+    )
   ) +
   theme_bw(base_size = 12) +
   theme(

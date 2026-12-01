@@ -233,13 +233,7 @@ create_deg_summary_plot <- function(deg_results, cell_types, contrast_name,
 p_water_ctrl <- create_deg_summary_plot(deg_results, rev(cell_types), padj_thresh = 0.05, lfc_thresh = 0.5, "MCT-Water vs Control")
 p_blum_ctrl <- create_deg_summary_plot(deg_results, rev(cell_types), padj_thresh = 0.05, lfc_thresh = 0.5, "MCT-Blumeria vs Control")
 p_water_blum <- create_deg_summary_plot(deg_results, rev(cell_types), padj_thresh = 0.05, lfc_thresh = 0.5, "MCT-Water vs MCT-Blumeria")
-p_blum_water <- create_deg_summary_plot(
-  deg_results, 
-  rev(cell_types), 
-  padj_thresh = 0.05, 
-  lfc_thresh = 0.5, 
-  "MCT-Blumeria vs MCT-Water"
-)
+p_blum_water <- create_deg_summary_plot(deg_results, rev(cell_types), padj_thresh = 0.05, lfc_thresh = 0.5, "MCT-Blumeria vs MCT-Water")
 # Combine main comparators side-by-side
 p_combined <- (p_water_ctrl | p_water_blum)
 

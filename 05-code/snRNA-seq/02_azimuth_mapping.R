@@ -14,9 +14,14 @@ library(orthogene)
 library(patchwork)
 library(ggplot2)
 
+# Set R's global seed
+set.seed(42)
+
 # 2. Load Integrated Seurat Object ----
 message("Loading integrated Seurat object...")
-seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca.rds")
+# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca.rds")
+seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca_no_mt_filter.rds")
+
 
 # Ensure default assay is set to RNA for proper feature extraction
 DefaultAssay(seu_rpca) <- "RNA"
@@ -61,8 +66,8 @@ seu_rpca$azimuth_score <- seu_human$predicted.celltype.l2.score
 
 # 6. Visualize Predictions ----
 # Plot original unsupervised clusters vs Azimuth predictions side-by-side
-p1 <- DimPlot(seu_rpca, reduction = "umap.rpca", group.by = "rpca_snn_res.0.6", label = TRUE) + 
-  ggtitle("Unsupervised Clusters (Res 0.6)")
+p1 <- DimPlot(seu_rpca, reduction = "umap.rpca", group.by = "rpca_snn_res.0.5", label = TRUE) + 
+  ggtitle("Unsupervised Clusters (Res 0.5)")
 
 p2 <- DimPlot(seu_rpca, reduction = "umap.rpca", group.by = "azimuth_l1", label = TRUE, repel = FALSE) + 
   # ggtitle("Azimuth Predicted Cell Types") + NoLegend()
@@ -74,11 +79,13 @@ p2
 
 # Optional: Save visualization to file
 # ggsave("03-analysis_scratch/umap_azimuth_predictions.pdf", plot = (p1 / p2), width = 10, height = 10)
-ggsave("03-analysis_scratch/umap_azimuth.png", plot = p2, width = 8,
+# ggsave("03-analysis_scratch/umap_azimuth.png", plot = p2, width = 8,
+#        height = 8.33,units    = "in", dpi      = 300)
+ggsave("03-analysis_scratch/umap_azimuth_no_mt_filter.png", plot = p2, width = 8,
        height = 8.33,units    = "in", dpi      = 300)
-
 
 # 7. Save the Updated Object ----
 message("Saving updated Seurat object...")
-saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_azimuth.rds")
+# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_azimuth.rds")
+saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_azimuth_no_mt_filter.rds")
 message("Done.")
