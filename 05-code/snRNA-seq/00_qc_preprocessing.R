@@ -786,5 +786,5 @@ seu_merge$sample <- as.character(seu_merge$sample)
 
 seu_merge <- NormalizeData(seu_merge) %>% FindVariableFeatures() %>% ScaleData() %>% RunPCA()
 # saveRDS(seu_merge,file = "03-analysis_scratch/seu_v5_preintegration.rds")
-saveRDS(seu_merge,file = "03-analysis_scratch/seu_v5_preintegration_no_mt_filter.rds")
-
+# saveRDS(seu_merge,file = "03-analysis_scratch/seu_v5_preintegration_no_mt_filter.rds")
+saveRDS(seu_merge,file = "03-analysis/snRNA-seq/seu_preintegration.rds")
