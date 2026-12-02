@@ -1,8 +1,11 @@
 # ==============================================================================
 # Script: 00_qc_preprocessing.R
-# Purpose: 
-# Input:   Cell Ranger count matrices
-# Output:  03-analysis_scratch/seu_v5_preintegration.rds
+# Purpose: Perform sample-level quality control, preprocessing, and doublet
+#          detection/removal using DoubletFinder. Merge filtered samples, 
+#          assign metadata (sample & condition), and prepare Seurat object for
+#          downstream RPCA integration.
+# Input:   Cell Ranger filtered feature-barcode matrices
+# Output:  03-analysis/snRNA-seq/seu_preintegration.rds
 # ==============================================================================
 
 library(Seurat)
