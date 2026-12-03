@@ -1,6 +1,9 @@
 # ==============================================================================
-# Script: 01_integration_umap.R
-# Purpose: 
+# Script:  01_integration_umap.R
+# Purpose: Perform RPCA integration across samples, construct nearest-neighbor
+#          graphs, perform clustering at several resolutions and generate UMAP 
+#          embeddings. Join RNA assay layers and prepare the Seurat object for 
+#          downstream cell-type annotations.
 # Input:   03-analysis_scratch/seu_v5_preintegration.rds
 # Output:  03-analysis_scratch/seu_v5_rpca.rds
 # ==============================================================================
