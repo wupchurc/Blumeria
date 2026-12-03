@@ -85,28 +85,48 @@ print(table(seu_rpca$azimuth_l1, useNA = "ifany"))
 print(table(seu_rpca$azimuth_l2, useNA = "ifany"))
 print(summary(seu_rpca$azimuth_score))
 
-# 6. Visualize Predictions ----
-# Plot original unsupervised clusters vs Azimuth predictions side-by-side
-p1 <- DimPlot(seu_rpca, reduction = "umap.rpca", group.by = "rpca_snn_res.0.5", label = TRUE) + 
-  ggtitle("Unsupervised Clusters (Res 0.5)")
+# 6. Visualize Azimuth Predictions ----
 
-p2 <- DimPlot(seu_rpca, reduction = "umap.rpca", group.by = "azimuth_l1", label = TRUE, repel = FALSE) + 
-  # ggtitle("Azimuth Predicted Cell Types") + NoLegend()
-  ggtitle("") + NoLegend()
+# Unsupervised clusters at the primary clustering resolution
+p1 <- DimPlot(
+  seu_rpca,
+  reduction = "umap.rpca",
+  group.by = "rpca_snn_res.0.3",
+  label = TRUE
+) +
+  ggtitle("Unsupervised Clusters (Res 0.3)")
 
-# Display plot
-p1 
-p2
+# Azimuth predicted cell types
+p2 <- DimPlot(
+  seu_rpca,
+  reduction = "umap.rpca",
+  group.by = "azimuth_l1",
+  label = TRUE,
+  repel = FALSE
+) +
+  ggtitle("") +
+  NoLegend()
 
-# Optional: Save visualization to file
-# ggsave("03-analysis_scratch/umap_azimuth_predictions.pdf", plot = (p1 / p2), width = 10, height = 10)
-# ggsave("03-analysis_scratch/umap_azimuth.png", plot = p2, width = 8,
-#        height = 8.33,units    = "in", dpi      = 300)
-ggsave("04-results/snRNA-seq/umap_azimuth_no_mt_filter.png", plot = p2, width = 8,
-       height = 8.33,units    = "in", dpi      = 300)
+# Display plots
+print(p1)
+print(p2)
 
-# 7. Save the Updated Object ----
-message("Saving updated Seurat object...")
-# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_azimuth.rds")
-saveRDS(seu_rpca, file = "03-analysis/snRNA-seq/seu_azimuth.rds")
+# Save Azimuth UMAP
+ggsave(
+  filename = "04-results/snRNA-seq/umap_azimuth.png",
+  plot = p2,
+  width = 8,
+  height = 8.33,
+  units = "in",
+  dpi = 300
+)
+
+# 7. Save Azimuth-Mapped Seurat Object ----
+message("Saving Azimuth-mapped Seurat object...")
+
+saveRDS(
+  seu_rpca,
+  file = "03-analysis/snRNA-seq/seu_azimuth.rds"
+)
+
 message("Done.")
