@@ -1,10 +1,12 @@
 # ==============================================================================
-# Script: 03_markers_annotation.R
-# Purpose: Manually query individual unsupervised clusters to extract top 
-#          rat marker genes for biological verification of Azimuth labels.
-# Input:   03-analysis_scratch/seu_v5_azimuth.rds
-# Output:  Targeted marker lists and annotated Seurat object
-#          Heatmap of cell markers
+# Script:  03_markers_annotation.R
+# Purpose: Identify conserved cluster marker genes, manually annotate cell
+#          types using canonical markers and Azimuth predictions, and remove
+#          suspected doublets and low-quality nuclei. Validate cell-type
+#          annotations using a canonical marker gene expression heatmap.
+# Input:   03-analysis/snRNA-seq/seu_azimuth.rds
+# Output:  03-analysis/snRNA-seq/seu_annotated.rds
+#          04-results/snRNA-seq/annotation_validation_heatmap.png
 # ==============================================================================
 
 # 1. Load Required Libraries ----
@@ -12,17 +14,22 @@ library(Seurat)
 library(dplyr)
 library(ggplot2)
 
-# 2. Load the Azimuth-Mapped Object ----
-message("Loading Azimuth-mapped Seurat object...")
-# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_azimuth.rds")
-seu_rpca <- readRDS("03-analysis_scratch/seu_v5_azimuth_no_mt_filter.rds")
+# Set R's global seed
+set.seed(42)
 
-# Ensure default assay is RNA for accurate raw expression testing
+# 2. Load the Azimuth-Mapped Seurat Object ----
+message("Loading Azimuth-mapped Seurat object...")
+
+seu_rpca <- readRDS("03-analysis/snRNA-seq/seu_azimuth.rds")
+
 DefaultAssay(seu_rpca) <- "RNA"
 
-# Set the active identity to your unsupervised clusters
+# Set primary clustering identity
 Idents(seu_rpca) <- "rpca_snn_res.0.3"
 
+# 3. Inspect Unsupervised Clusters ----
+
+# Visualize clusters across experimental conditions
 DimPlot(
   seu_rpca,
   reduction = "umap.rpca",
@@ -31,43 +38,51 @@ DimPlot(
   label = TRUE
 )
 
-VlnPlot(seu_rpca,features = "nFeature_RNA",group.by = "rpca_snn_res.0.3",pt.size = 0)
-VlnPlot(seu_rpca,features = "nCount_RNA",group.by = "rpca_snn_res.0.3",pt.size = 0)
-
-
-# 3. Manually Query a Specific Cluster for Conserved Markers ----
-target_cluster <- "33"
-
-message(paste("Finding conserved markers for Cluster", target_cluster, "..."))
-cluster_markers <- FindConservedMarkers(
-  object = seu_rpca,
-  ident.1 = target_cluster,
-  grouping.var = "condition", # Ensures markers are present in all experimental groups
-  only.pos = TRUE,
-  min.pct = 0.25,
-  logfc.threshold = 0.25
+# Inspect cluster-level QC metrics
+VlnPlot(
+  seu_rpca,
+  features = c("nFeature_RNA", "nCount_RNA", "percent.mt"),
+  group.by = "rpca_snn_res.0.3",
+  pt.size = 0,
+  ncol = 3
 )
 
-# 4. View and Save the Top Markers ----
-# FindConservedMarkers automatically calculates a 'max_pval' across your groups.
-# We filter for genes that are significantly upregulated in ALL conditions.
-top_markers <- cluster_markers %>% filter(max_pval < 0.05) 
+# Compare unsupervised clusters with Azimuth predictions
+table(Idents(seu_rpca), seu_rpca$azimuth_l1)
 
-# Print the top genes to the console. 
-# Note: The output will have columns for each of your conditions (e.g., Control_avg_log2FC)
-print(head(top_markers, 50))
-cat(paste(rownames(head(top_markers, 100)), collapse = ", "), "\n")
+# 4. Identify Conserved Cluster Markers ----
 
+# Enable when investigating individual cluster identities
+run_marker_analysis <- FALSE
+target_cluster <- "0"
 
-# ==============================================================================
-# Annotate Non-Regressed Object ----
-# ==============================================================================
+if (run_marker_analysis) {
+  
+  message("Finding conserved markers for Cluster ", target_cluster, "...")
+  
+  cluster_markers <- FindConservedMarkers(
+    object = seu_rpca,
+    ident.1 = target_cluster,
+    grouping.var = "condition", 
+    only.pos = TRUE,
+    min.pct = 0.25,
+    logfc.threshold = 0.25
+  )
+  
+  # Filter conserved markers
+  top_markers <- cluster_markers %>%
+    filter(max_pval < 0.05)
+  
+  # Display top markers
+  print(head(top_markers, 50))
+  cat(paste(rownames(head(top_markers, 100)), collapse = ", "), "\n")
+ 
+}
 
-DefaultAssay(seu_rpca) <- "RNA"
-Idents(seu_rpca) <- "rpca_snn_res.0.3"
+# 5. Manually Annotate Clusters ----
 
-# Build your dictionary as you identify each cluster
-seu_rpca <- RenameIdents(
+# Define cluster-to-cell-type annotation dictionary
+cluster_annotations <- c(
   seu_rpca,
   "0" = "Fibroblast",
   "1" = "Cardiomyocyte",
@@ -103,50 +118,27 @@ seu_rpca <- RenameIdents(
   "31" = "Suspected doublet", # flag
   "32" = "Suspected doublet", # flag
   "33" = "Suspected doublet" # flag
-  
 )
 
+# Verify that all clusters are accounted for
+stopifnot(setequal(
+  levels(Idents(seu_rpca)),
+  names(cluster_annotations)
+))
 
-# seu_rpca <- RenameIdents(
-#     seu_rpca,
-#     "0" = "Fibroblast",
-#     "1" = "Cardiomyocyte",
-#     "2" = "Vascular EC",
-#     "3" = "Vascular EC",
-#     "4" = "Pericyte",
-#     "5" = "Fibroblast",
-#     "6" = "Cardiomyocyte",
-#     "7" = "Cardiomyocyte",
-#     "8" = "Macrophage",
-#     "9" = "Macrophage",
-#     "10" = "Fibroblast",
-#     "11" = "Fibroblast",
-#     "12" = "Vascular EC",
-#     "13" = "Endocardial EC",
-#     "14" = "T cell",
-#     "15" = "Cardiomyocyte",
-#     "16" = "NK cell",
-#     "17" = "Fibroblast",
-#     "18" = "Unassigned", # suspected low-quality or ambient-contaminated nuclei
-#     "19" = "Lymphatic EC",
-#     "20" = "Dendritic cell",
-#     "21" = "B cell",
-#     "22" = "Monocyte",
-#     "23" = "Neutrophil",
-#     "24" = "Neuronal",
-#     "25" = "T cell",
-#     "26" = "Vascular smooth muscle cell",
-#     "27" = "Dendritic cell",
-#     "28" = "T cell",
-#     "29" = "Macrophage",
-#     "30" = "Mesothelial cell",
-#     "31" = "Suspected doublet", #Suspected doublet (EC–Fibroblast)
-#     "32" = "Suspected doublet",
-#     "33" = "Vascular EC"
-# )
-# 
+# Assign manual annotations
+seu_rpca$manual_annotation <- unname(
+  cluster_annotations[as.character(Idents(seu_rpca))]
+)
 
+stopifnot(!anyNA(seu_rpca$manual_annotation))
 
+Idents(seu_rpca) <- "manual_annotation"
+
+# Confirm annotation counts
+print(table(seu_rpca$manual_annotation))
+
+# Visualize annotations before exclusion
 DimPlot(
   seu_rpca,
   reduction = "umap.rpca",
@@ -154,242 +146,116 @@ DimPlot(
   raster = FALSE
 ) + NoLegend()
 
-# Save the current non-regressed annotations
-seu_rpca$manual_annotation <- as.character(Idents(seu_rpca))
+# 6. Remove Suspected Doublets and Low-Quality Nuclei ----
 
-# Confirm annotation counts
-print(table(seu_rpca$manual_annotation))
+excluded_types <- c("Suspected doublet", "Low quality")
 
+# Record nuclei counts before filtering
+nuclei_before <- ncol(seu_rpca)
 
-# # Original non-regressed cycling population
-# cycling_cells <- Cells(seu_rpca)[
-#   seu_rpca$rpca_snn_res.0.6 == "21"
-# ]
-# 
-# length(cycling_cells)
+print(table(
+  seu_rpca$manual_annotation,
+  seu_rpca$condition
+))
 
-# ==============================================================================
-# Remove Suspected Doublets and Unassigned Nuclei ----
-# ==============================================================================
-
-# Preserve the complete annotated object
-Idents(seu_rpca) <- "manual_annotation"
-
-# Remove both populations
+# Remove excluded populations
 seu_rpca <- subset(
   seu_rpca,
-  idents = c("Suspected doublet", "Low quality"),
+  idents = excluded_types,
   invert = TRUE
 )
 
+# Summarize filtering
+nuclei_after <- ncol(seu_rpca)
+nuclei_removed <- nuclei_before - nuclei_after
+
+message("Nuclei before filtering: ", nuclei_before)
+message("Nuclei after filtering: ", nuclei_after)
+message("Nuclei removed: ", nuclei_removed)
+message(
+  "Percent removed: ",
+  round(100 * nuclei_removed / nuclei_before, 2),
+  "%"
+)
+
 # Verify removal
-table(Idents(seu_rpca))
+stopifnot(!any(seu_rpca$manual_annotation %in% excluded_types))
 
+# 7. Standardize Cell-Type Metadata ---- 
 
-# ==============================================================================
-# Resolve Cycling Cell Lineages Using Cell-Cycle-Regressed Object ----
-# ==============================================================================
-# message("Loading cell-cycle-regressed Seurat object...")
-# 
-# seu_ccreg <- readRDS("03-analysis_scratch/seu_v5_rpca_ccreg.rds")
-# 
-# DefaultAssay(seu_ccreg) <- "RNA"
-# Idents(seu_ccreg) <- "rpca_snn_res.0.8"
-# 
-# stopifnot(all(cycling_cells %in% Cells(seu_ccreg)))
-# 
-# DimPlot(
-#   seu_ccreg,
-#   reduction = "umap.rpca",
-#   group.by = "rpca_snn_res.0.8",
-#   label = TRUE
-# ) + NoLegend()
-# 
-# 
-# # Manually Query a Specific Cluster for Conserved Markers ----
-# target_cluster <- "1"
-# message(paste("Finding conserved markers for Cluster", target_cluster, "..."))
-# cluster_markers <- FindConservedMarkers(
-#   object = seu_ccreg,
-#   ident.1 = target_cluster,
-#   grouping.var = "condition", # Ensures markers are present in all experimental groups
-#   only.pos = TRUE,
-#   min.pct = 0.25,
-#   logfc.threshold = 0.25
-# )
-# # View the Top Markers
-# # FindConservedMarkers automatically calculates a 'max_pval' across your groups.
-# # We filter for genes that are significantly upregulated in ALL conditions.
-# top_markers <- cluster_markers %>% filter(max_pval < 0.05) 
-# # Print the top genes to the console. 
-# # Note: The output will have columns for each of your conditions (e.g., Control_avg_log2FC)
-# print(head(top_markers, 50))
-# cat(paste(rownames(head(top_markers, 50)), collapse = ", "), "\n")
-# 
-# # Build your dictionary as you identify each cluster
-# seu_ccreg <- RenameIdents(
-#   seu_ccreg,
-#   "0" = "Fibroblast",
-#   "1" = "Cardiomyocyte",
-#   "2" = "Fibroblast",
-#   "3" = "Vascular EC",
-#   "4" = "Pericyte", 
-#   "5" = "Vascular EC", 
-#   "6" = "Cardiomyocyte",
-#   "7" = "Fibroblast",
-#   "8" = "Vascular EC",
-#   "9" = "Macrophage",
-#   "10" = "Macrophage",
-#   "11" = "Cardiomyocyte",
-#   "12" = "T cell",
-#   "13" = "Endocardial EC",
-#   "14" = "Fibroblast",
-#   "15" = "NK cell",
-#   "16" = "Monocyte",
-#   "17" = "Dendritic cell",
-#   "18" = "Lymphatic EC",
-#   "19" = "B cell",
-#   "20" = "Neutrophil",
-#   "21" = "Neuronal",
-#   "22" = "Vascular smooth muscle cell",
-#   "23" = "Vascular EC",
-#   "24" = "Macrophage",
-#   "25" = "Pericyte",
-#   "26" = "Mesothelial cell",
-#   "27" = "Endocardial EC",
-#   "28" = "Pericyte",
-#   "29" = "Macrophage",
-#   "30" = "T cell",
-#   "31" = "Cardiomyocyte", #possible CM–pericyte doublets?
-#   "32" = "Fibroblast"
-# )
-# 
-# seu_ccreg$manual_annotation <- as.character(Idents(seu_ccreg))
-# 
-# DimPlot(
-#   seu_ccreg,
-#   reduction = "umap.rpca",
-#   label = TRUE
-# ) + NoLegend()
-# 
-# cycling_lineage <- seu_ccreg$manual_annotation[
-#   match(cycling_cells, Cells(seu_ccreg))
-# ]
-# 
-# table(cycling_lineage)
-# 
-# round(
-#   prop.table(table(cycling_lineage)) * 100,
-#   2
-# )
-# 
-# # Replace "Cycling cell" in the original annotation
-# seu_rpca$manual_annotation[
-#   match(cycling_cells, Cells(seu_rpca))
-# ] <- cycling_lineage
-# 
-# table(seu_rpca$manual_annotation)
-# 
-# sum(seu_rpca$manual_annotation == "Cycling cell")
-# 
-# Idents(seu_rpca) <- "manual_annotation"
-# 
-# DimPlot(
-#   seu_rpca,
-#   reduction = "umap.rpca",
-#   group.by = "manual_annotation",
-#   label = TRUE,
-#   repel = TRUE
-# ) + NoLegend()
-# 
-# DimPlot(
-#   seu_rpca,
-#   reduction = "umap.rpca",
-#   group.by = "manual_annotation",
-#   split.by = "condition",
-#   label = FALSE,
-#   repel = TRUE
-# ) 
-
-
-# ==============================================================================
-# Save Annotations & Order Metadata ----
-# ==============================================================================
-# Save annotations to metadata slot
-# seu_rpca$manual_annotation <- Idents(seu_rpca)
-
-# Subset to remove doublets for clean downstream comparison
-# seu_clean <- subset(seu_rpca, idents = "Doublet", invert = TRUE)
-
-# Set clean factor levels
 celltype_order <- c(
-  "Cardiomyocyte", 
-  "Fibroblast", 
-  "Macrophage", 
+  "Cardiomyocyte",
+  "Fibroblast",
+  "Macrophage",
   "Monocyte",
-  "Dendritic cell", 
-  "Neutrophil", 
-  "T cell", 
-  "B cell", 
+  "Dendritic cell",
+  "Neutrophil",
+  "T cell",
+  "B cell",
   "NK cell",
-  "Pericyte", 
+  "Pericyte",
   "Vascular smooth muscle cell",
-  "Vascular EC", 
-  "Endocardial EC", 
+  "Vascular EC",
+  "Endocardial EC",
   "Lymphatic EC",
-  # "Mesothelial cell",
   "Neuronal"
 )
 
-# Check that every annotation is included in celltype_order
-missing_celltypes <- setdiff(
-  unique(seu_rpca$manual_annotation),
-  celltype_order
-)
+# Verify that all annotations are represented
+stopifnot(all(
+  unique(seu_rpca$manual_annotation) %in% celltype_order
+))
 
-print(missing_celltypes)
-
-stopifnot(length(missing_celltypes) == 0)
-
-# Convert annotation to an ordered factor
+# Apply consistent cell-type ordering
 seu_rpca$manual_annotation <- factor(
   seu_rpca$manual_annotation,
   levels = celltype_order
 )
 
+stopifnot(!anyNA(seu_rpca$manual_annotation))
+
 Idents(seu_rpca) <- "manual_annotation"
 
-table(
-  seu_rpca$manual_annotation,
-  useNA = "ifany"
+print(table(seu_rpca$manual_annotation, useNA = "ifany"))
+
+# 8. Save Annotated Seurat Object ----
+message("Saving annotated Seurat object...")
+
+saveRDS(
+  seu_rpca,
+  file = "03-analysis/snRNA-seq/seu_annotated.rds"
 )
 
-# Save cleaned and ordered object
-saveRDS(seu_rpca, "03-analysis_scratch/seu_annotated_no_mt_filter.rds")
+# 9. Define Heatmap Aesthetics ----
 
-# ==============================================================================
-# 7. Generate Marker Heatmap for Annotation Validation ----
-# ==============================================================================
-
-# 1. Define Aesthetics (Matching Script 04 Palette and Order) ----
 cell_cols <- c(
-  "Cardiomyocyte"  = "#BA1C30",
-  "Fibroblast"     = "#5FA641", 
-  "Macrophage"     = "#702C8C",
-  "Monocyte"       = "#CC79A7",
-  "Dendritic cell" = "#D06B70", 
-  "Neutrophil"     = "#D55E00",
-  "T cell"         = "#999999", 
-  "B cell"         = "#4DAF4A", 
-  "NK cell"        = "#377EB8", 
-  "Pericyte"       = "#0072B2",
-  "Vascular smooth muscle cell" = "#E41A1C",
-  "Vascular EC"    = "#F0E442",
-  "Endocardial EC" = "#009E73",
-  "Lymphatic EC"   = "#56B4E9", 
-  # "Mesothelial cell"            = "#F781BF",
-  "Neuronal"       = "#E69F00"
+  "Cardiomyocyte"               = "#BA1C30",
+  "Fibroblast"                  = "#5FA641",
+  
+  # Myeloid cells
+  "Macrophage"                  = "#702C8C",
+  "Monocyte"                    = "#B565A7",
+  "Dendritic cell"              = "#D06B70",
+  "Neutrophil"                  = "#D55E00",
+  
+  
+  "T cell"                      = "#2878B5",
+  "B cell"                      = "#159895",
+  "NK cell"                     = "#6675CF",
+  
+  # Mural cells
+  "Pericyte"                    = "#967B48",
+  "Vascular smooth muscle cell" = "#A65A31",
+  
+  # Endothelial cells
+  "Vascular EC"                 = "#D9B800",
+  "Endocardial EC"              = "#009E73",
+  "Lymphatic EC"                = "#56B4E9",
+  
+  # "Mesothelial cell"            = "#E78AC3",
+  "Neuronal"                    = "#555555"
 )
+
 
 cell_abbr <- c(
   "Cardiomyocyte"  = "CM",      
@@ -409,14 +275,14 @@ cell_abbr <- c(
   # "Mesothelial cell"            = "Meso",
   "Neuronal"       = "Neur"
 )
-
 # Align colors with abbreviated names
 cell_cols_abbr <- setNames(cell_cols, cell_abbr[names(cell_cols)])
 seu_rpca$cell_type_abbr <- unname(cell_abbr[as.character(seu_rpca$manual_annotation)])
 abbr_order <- unname(cell_abbr[celltype_order])
 seu_rpca$cell_type_abbr <- factor(seu_rpca$cell_type_abbr, levels = abbr_order)
 
-# 3. Define & Scale Canonical Markers ----
+# 10. Define & Scale Canonical Markers ----
+
 DefaultAssay(seu_rpca) <- "RNA"
 
 validation_markers <- c(
@@ -444,11 +310,43 @@ validation_markers <- c(
 )
 
 valid_features <- intersect(validation_markers, rownames(seu_rpca))
-seu_rpca <- ScaleData(seu_rpca, features = valid_features, verbose = FALSE)
 
-# 4. Downsample & Generate Heatmap ----
+missing_features <- setdiff(
+  validation_markers,
+  rownames(seu_rpca)
+)
+
+message(
+  "Validation markers retained: ",
+  length(valid_features),
+  " / ",
+  length(validation_markers)
+)
+
+if (length(missing_features) > 0) {
+  message(
+    "Missing markers: ",
+    paste(missing_features, collapse = ", ")
+  )
+}
+
+seu_rpca <- ScaleData(
+  seu_rpca,
+  features = valid_features,
+  verbose = FALSE
+)
+
+# 11. Generate and Save Marker Validation Heatmap ----
+
+# Downsample to 100 nuclei per cell type
+set.seed(42)
+
 Idents(seu_rpca) <- "cell_type_abbr"
-seu_heatmap_sub <- subset(seu_rpca, downsample = 100)
+
+seu_heatmap_sub <- subset(
+  seu_rpca,
+  downsample = 100
+)
 
 p_heatmap <- DoHeatmap(
   object           = seu_heatmap_sub,
@@ -481,10 +379,12 @@ print(p_heatmap)
 
 # Save figure
 ggsave(
-  filename = "04-results/annotation_validation_heatmap_no_mt_filter.png",
+  filename = "04-results/snRNA-seq/annotation_validation_heatmap.png",
   plot     = p_heatmap,
   width    = 12,
   height   = 9,
   units    = "in",
   dpi      = 300
 )
+
+message("Done.")
