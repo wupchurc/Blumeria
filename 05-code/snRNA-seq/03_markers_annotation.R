@@ -83,7 +83,6 @@ if (run_marker_analysis) {
 
 # Define cluster-to-cell-type annotation dictionary
 cluster_annotations <- c(
-  seu_rpca,
   "0" = "Fibroblast",
   "1" = "Cardiomyocyte",
   "2" = "Vascular EC",
