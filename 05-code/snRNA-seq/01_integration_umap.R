@@ -8,23 +8,22 @@
 # Output:  03-analysis_scratch/seu_v5_rpca.rds
 # ==============================================================================
 
-# load libraries 
+# 1. Load Required Libraries ----
 library(Seurat)
 
 # Set R's global seed
 set.seed(42)
 
-# Load processed seurat object
-# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_ccreg.rds")
-# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_no_mt_filter.rds")
+# 2. Load Preprocessed Seurat Object ----
 seu_rpca <- readRDS("03-analysis/snRNA-seq/seu_preintegration.rds")
 
+# 3. Assess Principal Components ----
 ElbowPlot(
   seu_rpca,
   ndims = 50
 )
 
-# Integrate with RPCA
+# 4. Perform RPCA Integration ----
 seu_rpca <- IntegrateLayers(
   object = seu_rpca,
   method = RPCAIntegration,
@@ -35,12 +34,11 @@ seu_rpca <- IntegrateLayers(
   verbose = FALSE
 )
 
-# saveRDS(seu_rpca,"03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
-# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
+# 5. Save Integration Checkpoint ----
 saveRDS(seu_rpca,"03-analysis/snRNA-seq/seu_rpca_checkpoint.rds")
 seu_rpca <- readRDS("03-analysis/snRNA-seq/seu_rpca_checkpoint.rds")
 
-
+# 6. Construct Neighbor Graphs & Cluster Nuclei ----
 seu_rpca <- FindNeighbors(
   seu_rpca,
   reduction = "integrated.rpca",
@@ -54,6 +52,7 @@ seu_rpca <- FindClusters(
   resolution = c(0.1, 0.2, 0.3, 0.4, 0.5)
 )
 
+# 7. Generate UMAP Embeddings ----
 seu_rpca <- RunUMAP(
   seu_rpca,
   reduction = "integrated.rpca",
@@ -61,6 +60,7 @@ seu_rpca <- RunUMAP(
   reduction.name = "umap.rpca"
 )
 
+# 8. Visualize Integrated Clusters ----
 DimPlot(
   seu_rpca,
   reduction = "umap.rpca",
@@ -77,12 +77,10 @@ DimPlot(
   label = TRUE
 )
 
-
-# use RNA counts/normalized data for DE
+# 9. Prepare Object for Downstream Analysis
 DefaultAssay(seu_rpca) <- "RNA"
 seu_rpca <- JoinLayers(seu_rpca, assay = "RNA")
 
 Idents(seu_rpca) <- "rpca_snn_res.0.3"
 
-# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca_no_mt_filter.rds")
 saveRDS(seu_rpca, file = "03-analysis/snRNA-seq/seu_integrated.rds")
