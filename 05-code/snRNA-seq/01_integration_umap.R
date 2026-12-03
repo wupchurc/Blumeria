@@ -7,17 +7,14 @@
 
 # load libraries 
 library(Seurat)
-library(DESeq2)
-library(tidyverse)
-library(patchwork)
 
 # Set R's global seed
 set.seed(42)
 
 # Load processed seurat object
 # seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_ccreg.rds")
-seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_no_mt_filter.rds")
-
+# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_preintegration_no_mt_filter.rds")
+seu_rpca <- readRDS("03-analysis/snRNA-seq/seu_preintegration.rds")
 
 ElbowPlot(
   seu_rpca,
@@ -35,8 +32,11 @@ seu_rpca <- IntegrateLayers(
   verbose = FALSE
 )
 
-saveRDS(seu_rpca,"03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
-seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
+# saveRDS(seu_rpca,"03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
+# seu_rpca <- readRDS("03-analysis_scratch/seu_v5_rpca_20PC_integrated_checkpoint.rds")
+saveRDS(seu_rpca,"03-analysis/snRNA-seq/seu_rpca_checkpoint.rds")
+seu_rpca <- readRDS("03-analysis/snRNA-seq/seu_rpca_checkpoint.rds")
+
 
 seu_rpca <- FindNeighbors(
   seu_rpca,
@@ -81,6 +81,5 @@ seu_rpca <- JoinLayers(seu_rpca, assay = "RNA")
 
 Idents(seu_rpca) <- "rpca_snn_res.0.3"
 
-# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca.rds")
-saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca_no_mt_filter.rds")
-# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca_ccreg.rds")
+# saveRDS(seu_rpca, file = "03-analysis_scratch/seu_v5_rpca_no_mt_filter.rds")
+saveRDS(seu_rpca, file = "03-analysis/snRNA-seq/seu_integrated.rds")
