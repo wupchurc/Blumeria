@@ -77,7 +77,7 @@ DimPlot(
   label = TRUE
 )
 
-# 9. Prepare Object for Downstream Analysis
+# 9. Prepare Seurat Object for Downstream Analysis and Save
 DefaultAssay(seu_rpca) <- "RNA"
 seu_rpca <- JoinLayers(seu_rpca, assay = "RNA")
 
