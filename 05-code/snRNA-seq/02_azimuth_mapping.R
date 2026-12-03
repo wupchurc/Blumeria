@@ -67,11 +67,23 @@ seu_human <- RunAzimuth(
 )
 
 # 5. Transfer Annotations Back to Original Object ----
-# The heartref uses 'celltype' instead of 'annotation' for its metadata columns
 message("Transferring predictions back to the rat Seurat object...")
-seu_rpca$azimuth_l1 <- seu_human$predicted.celltype.l1
-seu_rpca$azimuth_l2 <- seu_human$predicted.celltype.l2
-seu_rpca$azimuth_score <- seu_human$predicted.celltype.l2.score
+
+# Verify that both objects contain the same nuclei
+stopifnot(setequal(Cells(seu_rpca), Cells(seu_human)))
+
+# Extract Azimuth metadata in the original nucleus order
+azimuth_meta <- seu_human@meta.data[Cells(seu_rpca), , drop = FALSE]
+
+# Transfer predicted cell types and confidence scores
+seu_rpca$azimuth_l1 <- azimuth_meta$predicted.celltype.l1
+seu_rpca$azimuth_l2 <- azimuth_meta$predicted.celltype.l2
+seu_rpca$azimuth_score <- azimuth_meta$predicted.celltype.l2.score
+
+# Summarize predicted cell types and prediction scores
+print(table(seu_rpca$azimuth_l1, useNA = "ifany"))
+print(table(seu_rpca$azimuth_l2, useNA = "ifany"))
+print(summary(seu_rpca$azimuth_score))
 
 # 6. Visualize Predictions ----
 # Plot original unsupervised clusters vs Azimuth predictions side-by-side
