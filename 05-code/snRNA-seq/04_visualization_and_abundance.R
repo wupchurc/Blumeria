@@ -1,13 +1,21 @@
 # ==============================================================================
-# Script: 04_visualization_and_abundance.R
-# Purpose: Generate publication-ready UMAPs and stacked bar plots of relative 
-#          abundances across experimental conditions.
-# Input:   03-analysis_scratch/seu_annotated.rds
-# Output:  04-results/umap_rel_abundance.png
-#          04-results/umap_combined.png
-#          03-analysis_scratch/seu_after_visualization.rds
+# Script:  04_visualization_and_abundance.R
+# Purpose: Standardize cell-type metadata, generate publication-ready UMAPs
+#          and stacked bar plots of relative abundances across experimental
+#          conditions. Export sample- and condition-level relative abundances
+#          and supplementary nuclei count tables. Save the finalized Seurat
+#          object for downstream analyses.
+# Input:   03-analysis/snRNA-seq/seu_annotated.rds
+#          05-code/snRNA-seq/utils/celltype_config.R
+# Output:  03-analysis/snRNA-seq/seu_final.rds
+#          04-results/snRNA-seq/umap_combined.png
+#          04-results/snRNA-seq/umap_rel_abundance.png
+#          04-results/snRNA-seq/relative_abundance_per_sample.csv
+#          04-results/snRNA-seq/relative_abundance_stats.csv
+#          04-results/snRNA-seq/nuclei_counts_per_celltype.csv
 # ==============================================================================
 
+# 1. Load Required Libraries ----
 library(Seurat)
 library(dplyr)
 library(ggplot2)
@@ -15,105 +23,52 @@ library(tidyr)
 library(patchwork)
 library(ggtext)
 
-# 1. Load Data & Ensure Ordering ----
-seu_clean <- readRDS("03-analysis_scratch/seu_annotated_no_mt_filter.rds")
+# Set R's global seed
+set.seed(42)
 
-# Lock the condition levels so the facets and bars are ordered correctly
+# 2. Load Cell-Type Configuration ----
+source("05-code/snRNA-seq/utils/celltype_config.R")
+
+# 3. Load Annotated Seurat Object ----
+message("Loading annotated Seurat object...")
+
+seu_clean <- readRDS("03-analysis/snRNA-seq/seu_annotated.rds")
+
+DefaultAssay(seu_clean) <- "RNA"
+
+# Standardize experimental condition ordering
 seu_clean$condition <- factor(
   seu_clean$condition,
   levels = c("Control", "MCT-Water", "MCT-Blumeria")
 )
 
-# 2. Define Plot Aesthetics (Order, Colors, Abbreviations) ----
-celltype_order <- c(
-  "Cardiomyocyte",
-  "Fibroblast",
-  "Macrophage",
-  "Monocyte",
-  "Dendritic cell",
-  "Neutrophil",
-  "T cell",
-  "B cell",
-  "NK cell",
-  "Pericyte",
-  "Vascular smooth muscle cell",
-  "Vascular EC",
-  "Endocardial EC",
-  "Lymphatic EC",
-  # "Mesothelial cell",
-  "Neuronal"
-)
+stopifnot(!anyNA(seu_clean$condition))
 
-cell_cols <- c(
-  "Cardiomyocyte"               = "#BA1C30",
-  "Fibroblast"                  = "#5FA641",
-  
-  # Myeloid cells
-  "Macrophage"                  = "#702C8C",
-  "Monocyte"                    = "#B565A7",
-  "Dendritic cell"              = "#D06B70",
-  "Neutrophil"                  = "#D55E00",
-  
-  
-  "T cell"                      = "#2878B5",
-  "B cell"                      = "#159895",
-  "NK cell"                     = "#6675CF",
-  
-  # Mural cells
-  "Pericyte"                    = "#967B48",
-  "Vascular smooth muscle cell" = "#A65A31",
-  
-  # Endothelial cells
-  "Vascular EC"                 = "#D9B800",
-  "Endocardial EC"              = "#009E73",
-  "Lymphatic EC"                = "#56B4E9",
-  
-  # "Mesothelial cell"            = "#E78AC3",
-  "Neuronal"                    = "#555555"
-)
+# 4. Standardize Cell-Type Metadata ----
 
+# Reverse standard order for consistent stacking in ggplot
+plot_order <- rev(celltype_order)
 
-cell_abbr <- c(
-  "Cardiomyocyte"  = "CM",      
-  "Fibroblast"     = "FB",
-  "Macrophage"     = "M\u03A6", 
-  "Monocyte"       = "Mono",
-  "Dendritic cell" = "DC",      
-  "Neutrophil"     = "Neu",
-  "T cell"         = "T",       
-  "B cell"         = "B",
-  "NK cell"        = "NK",      
-  "Pericyte"       = "Peri",
-  "Vascular smooth muscle cell" = "VSMC",
-  "Vascular EC"    = "V EC",     
-  "Endocardial EC" = "E EC",
-  "Lymphatic EC"   = "L EC", 
-  # "Mesothelial cell"            = "Meso",
-  "Neuronal"       = "Neur"
-)
-
-stopifnot(setequal(names(cell_cols), celltype_order))
-stopifnot(setequal(names(cell_abbr), celltype_order))
-# stopifnot(!anyNA(cell_cols_abbr))
-
+# Assign standardized cell-type metadata
 seu_clean$cell_type <- factor(
   as.character(seu_clean$manual_annotation),
-  levels = celltype_order
+  levels = plot_order
 )
 
-# Reverse standard order so items stack predictably in ggplot bars
-plot_order <- rev(celltype_order)  
+stopifnot(!anyNA(seu_clean$cell_type))
 
-# 3. Apply Clean Factor Levels ----
-seu_clean$cell_type <- factor(seu_clean$cell_type, levels = plot_order)
+# Set active cell-type identities
 Idents(seu_clean) <- seu_clean$cell_type
 
-# 4. Generate Abbreviations Based on Cell Types
-# Map abbreviations and use unname() to prevent Seurat metadata barcode mismatch errors
-seu_clean$cell_type_abbr <- unname(cell_abbr[as.character(seu_clean$cell_type)])
+# Assign cell-type abbreviations
+seu_clean$cell_type_abbr <- unname(
+  cell_abbr[as.character(seu_clean$cell_type)]
+)
 
-# Re-map the color palette keys to use the new abbreviations
-cell_cols_abbr <- setNames(cell_cols, cell_abbr[names(cell_cols)])
+stopifnot(!anyNA(seu_clean$cell_type_abbr))
+
+# Verify cell-type assignments
+print(table(seu_clean$cell_type))
 
 # 5. Define Mini-Axes and Themes for UMAPs ----
 origin_x <- -15
@@ -153,9 +108,21 @@ p_umap_combined <- DimPlot(
   annotate("text", x = origin_x - 0.35, y = origin_y + len, label = "UMAP2", hjust = 0.5, angle = 90, size = 3)
 
 # 7. Create Split UMAP (Abbreviations & Clean Labels) ----
-# Extract UMAP coordinates and merge with metadata to calculate manual label positions
-umap_coords <- as.data.frame(Embeddings(seu_clean, reduction = "umap.rpca"))
+
+# Extract UMAP coordinates
+umap_coords <- as.data.frame(
+  Embeddings(seu_clean, reduction = "umap.rpca")
+)
+
 colnames(umap_coords) <- c("UMAP1", "UMAP2")
+
+# Verify alignment of nucleus barcodes
+stopifnot(identical(
+  rownames(seu_clean@meta.data),
+  rownames(umap_coords)
+))
+
+# Combine metadata and UMAP coordinates
 meta_df <- cbind(seu_clean@meta.data, umap_coords)
 
 # Calculate label positions per condition, dropping groups with 0 cells
@@ -208,25 +175,43 @@ p_umap_split <- DimPlot(
   annotate("text", x = origin_x - 0.35, y = origin_y + len, label = "UMAP2", hjust = 0.5, angle = 90, size = 3)
 
 # 8. Calculate Sample-Level Proportions and Condition-Level Statistics ----
-sample_meta <- seu_clean@meta.data %>%
-  dplyr::select(sample, condition) %>%
-  dplyr::distinct()
 
+# Extract sample metadata
+sample_meta <- seu_clean@meta.data %>%
+  select(sample, condition) %>%
+  distinct()
+
+# Verify that each sample belongs to one experimental condition
+stopifnot(!anyDuplicated(sample_meta$sample))
+stopifnot(!anyNA(sample_meta$sample))
+
+# Calculate relative abundance within each biological replicate
 df_sample_props <- seu_clean@meta.data %>%
-  dplyr::count(sample, cell_type) %>%
-  tidyr::complete(sample, cell_type, fill = list(n = 0)) %>%
-  dplyr::group_by(sample) %>%
-  dplyr::mutate(
+  count(sample, cell_type) %>%
+  complete(sample, cell_type, fill = list(n = 0)) %>%
+  group_by(sample) %>%
+  mutate(
     total_cells = sum(n),
     proportion = n / total_cells,
     percentage = proportion * 100
   ) %>%
-  dplyr::ungroup() %>%
-  dplyr::left_join(sample_meta, by = "sample")
+  ungroup() %>%
+  left_join(sample_meta, by = "sample")
 
+# Verify that relative abundances sum to 1 within each sample
+sample_totals <- df_sample_props %>%
+  group_by(sample) %>%
+  summarize(
+    total_prop = sum(proportion),
+    .groups = "drop"
+  )
+
+stopifnot(all(abs(sample_totals$total_prop - 1) < 1e-8))
+
+#Summarize relative abundances across biological replicates
 df_condition_stats <- df_sample_props %>%
-  dplyr::group_by(condition, cell_type) %>%
-  dplyr::summarize(
+  group_by(condition, cell_type) %>%
+  summarize(
     mean_prop = mean(proportion),
     sd_prop   = sd(proportion),
     mean_pct  = mean(percentage),
@@ -234,8 +219,19 @@ df_condition_stats <- df_sample_props %>%
     .groups   = "drop"
   )
 
-# Save statistics for downstream formal testing
-write.csv(df_condition_stats, "04-results/relative_abundance_stats.csv", row.names = FALSE)
+# Export sample-level relative abundances
+write.csv(
+  df_sample_props,
+  file = "04-results/snRNA-seq/relative_abundance_per_sample.csv",
+  row.names = FALSE
+)
+
+# Export condition-level summary statistics
+write.csv(
+  df_condition_stats,
+  file = "04-results/snRNA-seq/relative_abundance_stats.csv",
+  row.names = FALSE
+)
 
 # 9. Format Data for Bar Plot ----
 df_bar_data <- df_condition_stats %>%
@@ -253,9 +249,7 @@ df_bar_data <- df_condition_stats %>%
   arrange(Condition, desc(CellType)) %>% 
   mutate(
     Percentage = round(Proportion * 100, 1),
-    Label = paste0(cell_abbr[as.character(CellType)], "=", Percentage, "%")#,
-    # cumulative = cumsum(Proportion),
-    # midpoint = cumulative - (Proportion / 2)
+    Label = paste0(cell_abbr[as.character(CellType)], "=", Percentage, "%")
   ) %>%
   ungroup()
 
@@ -288,29 +282,6 @@ df_labels <- df_bar_data %>%
   ungroup()
 
 # 10. Create Bar Plot ----
-# p_bar <- ggplot(df_bar_data, aes(x = 1, y = Proportion, fill = CellType)) +
-  # geom_col(position = "stack", color = "black", width = 0.4) + 
-  # geom_point(data = df_labels, aes(x = v_pos, y = label_pos, color = CellType), size = 3) +
-  # geom_text(data = df_labels, aes(x = v_pos, y = label_pos, label = Label), hjust = 0, nudge_y = 0.015, size = 5) +
-  # coord_flip(xlim = c(0.2, 1.2), ylim = c(0, 1), clip = "off") + 
-  # facet_wrap(~ Condition, nrow = 1) +
-  # scale_fill_manual(values = cell_cols, guide = "none") +
-  # scale_color_manual(values = cell_cols, guide = "none") +
-  # labs(title = "Relative Abundance (%)", x = NULL, y = NULL) +
-  # theme_minimal() +
-  # theme(
-  #   plot.title       = element_text(hjust = 0.5),
-  #   strip.background = element_blank(),
-  #   strip.text       = element_blank(),
-  #   panel.background = element_blank(),
-  #   plot.background  = element_blank(),
-  #   panel.grid       = element_blank(),
-  #   axis.text.x      = element_blank(),
-  #   axis.ticks.x     = element_blank(),
-  #   axis.text.y      = element_blank(),
-  #   axis.ticks.y     = element_blank()
-  # )
-
 p_bar <- ggplot(df_bar_data, aes(x = 1, y = Proportion, fill = CellType)) +
   geom_col(position = "stack", color = "black", width = 0.35) + 
   
@@ -332,7 +303,7 @@ p_bar <- ggplot(df_bar_data, aes(x = 1, y = Proportion, fill = CellType)) +
     inherit.aes = FALSE
   ) +
   
-  # Coordinate flip with expanded xlim to fit the 5-row grid cleanly
+  # Coordinate flip with expanded xlim to fit the X-row grid cleanly
   coord_flip(xlim = c(-0.12, 1.25), ylim = c(0, 1), clip = "off") + 
   facet_wrap(~ Condition, nrow = 1) +
   scale_fill_manual(values = cell_cols, guide = "none") +
@@ -354,24 +325,28 @@ p_bar <- ggplot(df_bar_data, aes(x = 1, y = Proportion, fill = CellType)) +
   )
 
 # 11. Combine Figures and Export Outputs ----
-p_final <- p_umap_split / p_bar + plot_layout(heights = c(5, 1))
 
-# Save the split panel exactly as before
+p_final <- p_umap_split / p_bar +
+  plot_layout(heights = c(5, 1))
+
+print(p_final)
+
+# Save condition-specific UMAPs and relative abundance plots
 ggsave(
-  filename = "04-results/umap_rel_abundance-2.png",
+  filename = "04-results/snRNA-seq/umap_rel_abundance.png",
   plot     = p_final,
-  width    = 24,    
+  width    = 24,
   height   = 10,
   units    = "in",
   dpi      = 300
 )
 
-# Save the combined UMAP independently, mathematically matched to a single split panel
+# Save combined UMAP
 ggsave(
-  filename = "04-results/umap_combined-2.png",
+  filename = "04-results/snRNA-seq/umap_combined.png",
   plot     = p_umap_combined,
-  width    = 8,       # 24 inches total width / 3 panels = 8 inches wide
-  height   = 8.33,    # 10 inches total height * (5/6 ratio for top panel) = 8.33 inches high
+  width    = 8,
+  height   = 8.33,
   units    = "in",
   dpi      = 300
 )
@@ -382,6 +357,12 @@ sample_order <- c(
   "Water1", "Water5", "Water6", "Water9",
   "Blumeria1", "Blumeria3", "Blumeria4", "Blumeria7"
 )
+
+# Verify that all expected biological replicates are present
+stopifnot(setequal(
+  unique(seu_clean$sample),
+  sample_order
+))
 
 # 1. Summarize and force column order
 celltype_sample_summary <- seu_clean@meta.data %>%
@@ -416,7 +397,26 @@ for (col in sample_cols) {
 
 # 3. Combine and export cleanly ordered table
 master_table_final <- bind_rows(master_table, total_row)
-write.csv(master_table_final, "04-results/Supplementary_Table_Nuclei_Counts_per_CellType-2.csv", row.names = FALSE)
 
-# Export updated seurat object ----
-saveRDS(seu_clean, "03-analysis_scratch/seu_after_visualization.rds")
+# Export supplementary nuclei count table
+write.csv(
+  master_table_final,
+  file = "04-results/snRNA-seq/nuclei_counts_per_celltype.csv",
+  row.names = FALSE
+)
+
+# 13. Save Finalized Seurat Object ----
+
+# Retain the finalized Seurat object as a common input for downstream
+# differential expression and ongoing cell-type subclustering analyses.
+# TODO: Consolidate cell-type metadata into the annotation step once
+# subclustering analyses are complete.
+
+message("Saving finalized Seurat object...")
+
+saveRDS(
+  seu_clean,
+  file = "03-analysis/snRNA-seq/seu_final.rds"
+)
+
+message("Done.")
