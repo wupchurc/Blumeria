@@ -1,21 +1,86 @@
 # ==============================================================================
 # Script: 05b_exploratory_wilcoxon.R
-# Purpose: Exploratory single-cell DEG analysis (Wilcoxon) and MA jitter plots.
-#          NOTE: For final manuscript statistics, refer to 05_pseudobulk_DESeq2.R
-# Input:   03-analysis_scratch/seu_after_visualization.rds
-# Output:  03-analysis_scratch/DEG_Wilcox_*.rds
+# Purpose: Perform exploratory nucleus-level differential gene expression
+#          analysis across experimental conditions using the Wilcoxon rank-sum
+#          test. Generate cell-type-specific differential expression plots
+#          and export targeted gene lists for pathway analysis with ShinyGO.
+# Input:   03-analysis/snRNA-seq/seu_final.rds
+#          05-code/snRNA-seq/utils/celltype_config.R
+# Output:  03-analysis/snRNA-seq/exploratory_wilcoxon/
+#          04-results/snRNA-seq/exploratory_wilcoxon/
 # ==============================================================================
 
+# 1. Load Required Libraries ----
 library(Seurat)
-library(tidyverse)
+library(dplyr)
+library(tibble)
+library(ggplot2)
 library(patchwork)
 library(ggtext)
 
-# 1. Load updated Seurat object
-seu_obj <- readRDS("03-analysis_scratch/seu_after_visualization.rds")
+# Set R's global seed
+set.seed(42)
 
-# 3. Single-Cell Wilcoxon DEG Function
-run_wilcox_deg <- function(seu_obj, cell_type, min_pct = 0.1, logfc_thresh = 0, save_results = FALSE) {
+# 2. Load Cell-Type Configuration and Define Output Directories ----
+source("05-code/snRNA-seq/utils/celltype_config.R")
+
+analysis_dir <- "03-analysis/snRNA-seq/exploratory_wilcoxon"
+results_dir <- "04-results/snRNA-seq/exploratory_wilcoxon"
+
+dir.create(analysis_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
+
+# 3. Load Finalized Seurat Object ----
+
+message("Loading finalized Seurat object...")
+
+seu_obj <- readRDS("03-analysis/snRNA-seq/seu_final.rds")
+
+# Use normalized RNA expression for differential expression
+DefaultAssay(seu_obj) <- "RNA"
+
+# Verify required metadata
+stopifnot(all(
+  c("cell_type", "condition", "sample") %in%
+    colnames(seu_obj@meta.data)
+))
+
+stopifnot(!anyNA(seu_obj$cell_type))
+stopifnot(!anyNA(seu_obj$condition))
+stopifnot(!anyNA(seu_obj$sample))
+
+# Set active cell-type identities
+Idents(seu_obj) <- "cell_type"
+
+# Verify expected cell types
+stopifnot(setequal(
+  levels(Idents(seu_obj)),
+  celltype_order
+))
+
+# Verify experimental conditions
+stopifnot(setequal(
+  unique(as.character(seu_obj$condition)),
+  c("Control", "MCT-Water", "MCT-Blumeria")
+))
+
+# Inspect RNA assay layers
+print(Layers(seu_obj[["RNA"]]))
+
+# Confirm that normalized RNA data are available
+stopifnot("data" %in% Layers(seu_obj[["RNA"]]))
+
+# Inspect nuclei counts across conditions
+print(table(seu_obj$cell_type, seu_obj$condition))
+
+# 4. Define Wilcoxon Differential Expression Function ----
+
+run_wilcox_deg <- function(
+    seu_obj, 
+    cell_type, 
+    min_pct = 0.1, 
+    logfc_thresh = 0, 
+    save_results = FALSE) {
   
   DefaultAssay(seu_obj) <- "RNA"
   
@@ -191,7 +256,7 @@ export_shinygo_lists <- function(res, cell_name, comp_name, lfc_thresh = 0.5, pa
 }
 
 # Define target cell types
-target_cells <- c("Cardiomyocyte", "Fibroblast", "Macrophage")
+target_cells <- c("Cardiomyocyte", "Fibroblast", "Macrophage", "Vascular EC")
 
 cat("\n=== Exporting Targeted ShinyGO Lists (water_vs_blum) ===\n")
 
