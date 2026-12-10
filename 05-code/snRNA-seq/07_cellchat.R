@@ -6,49 +6,64 @@
 # Output:  03-analysis/snRNA-seq/cellchat/
 #          04-results/snRNA-seq/cellchat/
 # ==============================================================================
-
-# 1. Load Libraries ----
+# 1. Load Libraries and Configuration ----
 
 library(Seurat)
 library(CellChat)
 library(orthogene)
 library(tidyverse)
 
-# 2. Configuration ----
+source("05-code/snRNA-seq/utils/celltype_config.R")
 
+# File paths
 input_file <- "03-analysis/snRNA-seq/seu_final.rds"
 out_dir <- "03-analysis/snRNA-seq/cellchat"
 fig_dir <- "04-results/snRNA-seq/cellchat"
+log_dir <- "scratch/snRNA-seq"
 
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
+
+sink(
+  file.path(log_dir, "cellchat-output.txt"),
+  split = TRUE
+)
+
+# Analysis parameters
+condition_use <- "MCT-Water"
+max_cells_per_sample_type <- 250
+min_cells <- 10
+rerun_ortholog_mapping <- FALSE
+
+signaling_categories <- c(
+  "Secreted Signaling",
+  "ECM-Receptor"
+)
 
 set.seed(42)
 
-# 3. Load Annotated Seurat Object ----
+# 2. Load Annotated Seurat Object ----
 
 seu_obj <- readRDS(input_file)
-
 DefaultAssay(seu_obj) <- "RNA"
 
 rat_genes <- rownames(seu_obj[["RNA"]])
 
-# Verify required metadata and normalized RNA layer
 stopifnot(
   all(c("cell_type", "condition", "sample") %in%
         colnames(seu_obj@meta.data)),
-  "data" %in% Layers(seu_obj[["RNA"]])
+  "data" %in% Layers(seu_obj[["RNA"]]),
+  all(as.character(seu_obj$cell_type) %in% celltype_order)
 )
 
 print(seu_obj)
 
-# 4. Prepare CellChat Database ----
-
-data(CellChatDB.mouse)
+# 3. Prepare CellChat Database ----
 
 CellChatDB.use <- subsetDB(
   CellChatDB.mouse,
-  search = c("Secreted Signaling", "ECM-Receptor"),
+  search = signaling_categories,
   key = "annotation"
 )
 
@@ -58,161 +73,84 @@ signaling_genes <- unique(
 
 print(table(CellChatDB.use$interaction$annotation))
 
-# 5. Rat-to-Mouse Ortholog Mapping ----
+# 4. Rat-to-Mouse Ortholog Mapping ----
 
 mapping_file <- file.path(
-  out_dir, "rat_mouse_orthologs_raw.csv"
+  out_dir, "rat_mouse_orthogene_mapping.csv"
 )
 
-# Generate mapping only if not already available
-if (file.exists(mapping_file)) {
-  
-  message("Loading existing ortholog mapping...")
-  
-  orthologs_raw <- read_csv(
-    mapping_file,
-    show_col_types = FALSE
-  )
-  
-} else {
-  
-  orthologs_raw <- orthogene::map_orthologs(
-    genes = rat_genes,
+if (rerun_ortholog_mapping || !file.exists(mapping_file)) {
+
+# Convert rat genes to mouse orthologs and exclude ambiguous mappings
+  ortholog_map <- orthogene::convert_orthologs(
+    gene_df = data.frame(gene = rat_genes),
+    gene_input = "gene",
+    gene_output = "columns",
     input_species = "rat",
     output_species = "mouse",
     method = "gprofiler",
-    mthreshold = Inf,
-    verbose = TRUE
-  )
+    drop_nonorths = TRUE,
+    non121_strategy = "drop_both_species",
+    mthreshold = Inf
+  ) %>%
+    as_tibble() %>%
+    select(
+      rat_symbol = input_gene,
+      mouse_symbol = ortholog_gene
+    )
+
+  write_csv(ortholog_map, mapping_file)
+
+} else {
   
-  write_csv(orthologs_raw, mapping_file)
+  message("Loading saved rat-to-mouse ortholog mapping...")
+  
+  ortholog_map <- read_csv(
+    mapping_file,
+    show_col_types = FALSE
+  )
 }
-
-# Retain unique, unambiguous mappings
-ortholog_map <- orthologs_raw %>%
-  transmute(
-    rat_symbol = input_gene,
-    mouse_symbol = ortholog_gene
-  ) %>%
-  filter(
-    !is.na(rat_symbol),
-    !is.na(mouse_symbol),
-    rat_symbol != "",
-    mouse_symbol != "",
-    rat_symbol %in% rat_genes
-  ) %>%
-  distinct() %>%
-  add_count(rat_symbol, name = "n_mouse_matches") %>%
-  add_count(mouse_symbol, name = "n_rat_matches") %>%
-  filter(
-    n_mouse_matches == 1,
-    n_rat_matches == 1
-  ) %>%
-  select(rat_symbol, mouse_symbol)
-
+  
+# Validate mapping
 stopifnot(
   nrow(ortholog_map) > 0,
+  !anyNA(ortholog_map),
   !anyDuplicated(ortholog_map$rat_symbol),
-  !anyDuplicated(ortholog_map$mouse_symbol)
+  !anyDuplicated(ortholog_map$mouse_symbol),
+  all(ortholog_map$rat_symbol %in% rat_genes)
 )
 
-write_csv(
-  ortholog_map,
-  file.path(out_dir, "rat_mouse_orthologs_filtered.csv")
-)
+# Retain CellChat signaling genes
+signaling_map <- ortholog_map %>%
+  filter(mouse_symbol %in% signaling_genes)
 
-# Summarize mapping
+# Summarize mapping and database coverage
 mapping_summary <- tibble(
   total_genes = length(rat_genes),
   mapped_genes = nrow(ortholog_map),
-  unmapped_genes = length(rat_genes) - nrow(ortholog_map),
   percent_mapped = 100 * nrow(ortholog_map) /
     length(rat_genes),
-  identical_symbols = sum(
-    ortholog_map$rat_symbol == ortholog_map$mouse_symbol
-  ),
-  renamed_symbols = sum(
-    ortholog_map$rat_symbol != ortholog_map$mouse_symbol
-  )
-)
-
-print(mapping_summary)
-
-write_csv(
-  mapping_summary,
-  file.path(out_dir, "ortholog_mapping_summary.csv")
-)
-
-write_csv(
-  tibble(rat_symbol = setdiff(
-    rat_genes, ortholog_map$rat_symbol
-  )),
-  file.path(out_dir, "unmapped_rat_genes.csv")
-)
-
-
-# 6. Evaluate CellChat Database Coverage ----
-
-direct_overlap <- intersect(
-  signaling_genes,
-  rat_genes
-)
-
-mapped_overlap <- intersect(
-  signaling_genes,
-  ortholog_map$mouse_symbol
-)
-
-missing_signaling_genes <- setdiff(
-  signaling_genes,
-  mapped_overlap
-)
-
-coverage_summary <- tibble(
   total_signaling_genes = length(signaling_genes),
-  direct_symbol_matches = length(direct_overlap),
-  mapped_signaling_genes = length(mapped_overlap),
-  missing_signaling_genes = length(missing_signaling_genes),
-  percent_coverage = 100 * length(mapped_overlap) /
+  mapped_signaling_genes = nrow(signaling_map),
+  percent_coverage = 100 * nrow(signaling_map) /
     length(signaling_genes)
 )
 
-print(coverage_summary)
+print(mapping_summary, width = Inf)
 
 write_csv(
-  coverage_summary,
-  file.path(out_dir, "database_coverage_summary.csv")
+  mapping_summary,
+  file.path(out_dir, "orthogene_mapping_summary.csv")
 )
 
-write_csv(
-  tibble(gene = missing_signaling_genes),
-  file.path(out_dir, "missing_signaling_genes.csv")
-)
+# 5. Prepare CellChat Input ----
 
+# Select metadata for the experimental condition
+meta <- seu_obj@meta.data %>%
+  select(cell_type, condition, sample) %>%
+  filter(condition == condition_use)
 
-# 7. Prepare CellChat Input ----
-
-# Configuration for initial pilot analysis
-condition_use <- "MCT-Water"
-max_cells_per_sample_type <- 250
-
-# Extract metadata
-metadata <- seu_obj@meta.data %>%
-  select(cell_type, condition, sample)
-
-stopifnot(!anyNA(metadata))
-
-# Inspect cell-type representation
-print(table(metadata$cell_type, metadata$condition))
-print(table(metadata$cell_type, metadata$sample))
-
-# Select experimental condition
-meta <- metadata[
-  metadata$condition == condition_use, ,
-  drop = FALSE
-]
-
-stopifnot(nrow(meta) > 0)
+stopifnot(nrow(meta) > 0, !anyNA(meta))
 
 # Downsample within each animal and cell type
 set.seed(42)
@@ -224,79 +162,71 @@ cell_groups <- split(
 
 cells_use <- unlist(
   lapply(cell_groups, function(cells) {
-    if (length(cells) > max_cells_per_sample_type) {
-      sample(cells, max_cells_per_sample_type)
-    } else {
-      cells
-    }
+    sample(
+      cells,
+      size = min(length(cells), max_cells_per_sample_type)
+    )
   }),
   use.names = FALSE
 )
-
-# Retain orthologs relevant to CellChat
-signaling_map <- ortholog_map %>%
-  filter(mouse_symbol %in% signaling_genes)
 
 # Extract normalized RNA expression
 data.input <- LayerData(
   seu_obj[["RNA"]],
   layer = "data"
-)
+)[signaling_map$rat_symbol, cells_use, drop = FALSE]
 
-data.input <- data.input[
-  signaling_map$rat_symbol,
-  cells_use,
-  drop = FALSE
-]
-
-# Replace rat symbols with mouse orthologs
+# Convert rat gene names to mouse orthologs
 rownames(data.input) <- signaling_map$mouse_symbol
 
 # Align metadata with expression matrix
 meta <- meta[colnames(data.input), , drop = FALSE]
 
-meta$cell_type <- factor(meta$cell_type)
+# Apply standardized cell-type ordering
+meta$cell_type <- factor(
+  meta$cell_type,
+  levels = celltype_order
+)
+
+meta$cell_type <- droplevels(meta$cell_type)
+
+# Preserve biological replicate information
 meta$samples <- factor(meta$sample)
 
+# Validate CellChat input
 stopifnot(
   identical(colnames(data.input), rownames(meta)),
+  !anyNA(meta$cell_type),
   !anyDuplicated(rownames(data.input)),
   nrow(data.input) > 0,
   min(data.input) >= 0
 )
 
-# Inspect prepared data
 print(dim(data.input))
-print(table(meta$cell_type))
 print(table(meta$cell_type, meta$samples))
-print(object.size(data.input), units = "MB")
 
 
-# 8. Run CellChat Inference ----
+# 6. Run CellChat Inference ----
 
-# Start with sequential processing to limit memory use
 future::plan(future::sequential)
 
-# Create CellChat object
+# Initialize CellChat object
 cellchat <- createCellChat(
   object = data.input,
   meta = meta,
   group.by = "cell_type"
 )
 
-# Assign ligand-receptor database
 cellchat@DB <- CellChatDB.use
 
-# Prepare signaling data
+# Identify signaling genes and ligand-receptor interactions
 cellchat <- subsetData(cellchat)
 
-# Identify overexpressed signaling genes
 cellchat <- identifyOverExpressedGenes(
   cellchat,
   do.fast = requireNamespace("presto", quietly = TRUE)
 )
 
-# Identify candidate ligand-receptor interactions
 cellchat <- identifyOverExpressedInteractions(cellchat)
 
 # Infer communication probabilities
@@ -309,16 +239,13 @@ cellchat <- computeCommunProb(
   seed.use = 42
 )
 
-# Filter interactions involving rare cell populations
 cellchat <- filterCommunication(
   cellchat,
-  min.cells = 10
+  min.cells = min_cells
 )
 
-# Infer pathway-level communication
+# Calculate pathway-level and aggregate networks
 cellchat <- computeCommunProbPathway(cellchat)
-
-# Aggregate communication networks
 cellchat <- aggregateNet(cellchat)
 
 # Save CellChat object
@@ -330,58 +257,215 @@ saveRDS(
   )
 )
 
-# Export inferred ligand-receptor interactions
-interactions <- subsetCommunication(cellchat)
-
+# Export inferred interactions
 write_csv(
-  interactions,
+  subsetCommunication(cellchat),
   file.path(
     out_dir,
     paste0("interactions_", condition_use, "_pilot.csv")
   )
 )
 
+# Summarize incoming and outgoing signaling
+signaling_summary <- tibble(
+  cell_type = rownames(cellchat@net$count),
+  outgoing_count = rowSums(cellchat@net$count),
+  incoming_count = colSums(cellchat@net$count),
+  outgoing_strength = rowSums(cellchat@net$weight),
+  incoming_strength = colSums(cellchat@net$weight)
+) %>%
+  arrange(desc(outgoing_strength))
 
-# 9. Visualize Communication Networks ----
+print(signaling_summary, n = Inf, width = Inf)
 
-# Use equal node sizes for the downsampled pilot
-group_size <- rep(1, nlevels(cellchat@idents))
+write_csv(
+  signaling_summary,
+  file.path(
+    out_dir,
+    paste0("signaling_summary_", condition_use, ".csv")
+  )
+)
 
-# Check inferred networks
-print(cellchat@net$count)
-print(cellchat@net$weight)
+# 7. Visualize Communication Networks ----
 
-# Plot number and strength of interactions
+# Order cell types consistently
+cell_order <- intersect(
+  celltype_order,
+  rownames(cellchat@net$count)
+)
+
+# Extract network matrices in standardized order
+net_count <- cellchat@net$count[cell_order, cell_order]
+net_weight <- cellchat@net$weight[cell_order, cell_order]
+
+# Apply cell-type abbreviations for visualization only
+dimnames(net_count) <- list(
+  cell_abbr[cell_order],
+  cell_abbr[cell_order]
+)
+
+dimnames(net_weight) <- dimnames(net_count)
+
+# Cell-type colors in matching order
+plot_cols <- cell_cols_abbr[rownames(net_count)]
+
+# Equal node sizes for the downsampled analysis
+group_size <- rep(1, length(cell_order))
+
+# 7a. Circle Plots ----
+grDevices::cairo_pdf(
+  file.path(
+    fig_dir,
+    paste0("cellchat_circle_", condition_use, ".pdf")
+  ),
+  width = 12,
+  height = 6
+)
 par(mfrow = c(1, 2), xpd = TRUE)
 
 netVisual_circle(
-  cellchat@net$count,
+  net_count,
+  color.use = plot_cols,
   vertex.weight = group_size,
   weight.scale = TRUE,
   label.edge = FALSE,
+  vertex.label.cex = 0.9,
+  vertex.size.max = 8,
+  edge.width.max = 3,
+  arrow.width = 0.5,
+  arrow.size = 0.1,
+  alpha.edge = 0.5,
+  top = 0.25,
   title.name = "Number of interactions"
 )
 
 netVisual_circle(
-  cellchat@net$weight,
+  net_weight,
+  color.use = plot_cols,
   vertex.weight = group_size,
   weight.scale = TRUE,
   label.edge = FALSE,
+  vertex.label.cex = 0.9,
+  vertex.size.max = 8,
+  edge.width.max = 3,
+  arrow.width = 0.5,
+  arrow.size = 0.1,
+  alpha.edge = 0.5,
+  top = 0.25,
   title.name = "Interaction strength"
 )
 
-par(mfrow = c(1, 1))
+dev.off()
+
+# 7b. Interaction Heatmaps ----
+
+heatmap_cols <- cell_cols[cell_order]
 
 # Number of interactions
-netVisual_heatmap(
+ht_count <- netVisual_heatmap(
   cellchat,
   measure = "count",
-  color.heatmap = "Blues"
+  color.use = heatmap_cols,
+  color.heatmap = "Blues",
+  row.show = cell_order,
+  col.show = cell_order,
+  cluster.rows = FALSE,
+  cluster.cols = FALSE,
+  font.size = 9,
+  title.name = "Number of interactions"
 )
 
 # Interaction strength
-netVisual_heatmap(
+ht_weight <- netVisual_heatmap(
   cellchat,
   measure = "weight",
-  color.heatmap = "Reds"
+  color.use = heatmap_cols,
+  color.heatmap = "Reds",
+  row.show = cell_order,
+  col.show = cell_order,
+  cluster.rows = FALSE,
+  cluster.cols = FALSE,
+  font.size = 9,
+  title.name = "Interaction strength"
 )
+
+# Display heatmaps
+ComplexHeatmap::draw(ht_count)
+ComplexHeatmap::draw(ht_weight)
+
+# Save count heatmap
+grDevices::cairo_pdf(
+  file.path(
+    fig_dir,
+    paste0("cellchat_heatmap_count_", condition_use, ".pdf")
+  ),
+  width = 10,
+  height = 9
+)
+
+ComplexHeatmap::draw(ht_count)
+dev.off()
+
+# Save strength heatmap
+grDevices::cairo_pdf(
+  file.path(
+    fig_dir,
+    paste0("cellchat_heatmap_weight_", condition_use, ".pdf")
+  ),
+  width = 10,
+  height = 9
+)
+
+ComplexHeatmap::draw(ht_weight)
+dev.off()
+
+
+# 8. Explore Fibroblast Signaling ----
+
+targets_use <- c(
+  "Cardiomyocyte",
+  "Macrophage",
+  "Vascular EC",
+  "Endocardial EC"
+)
+
+# Extract fibroblast interactions
+fb_interactions <- subsetCommunication(
+  cellchat,
+  sources.use = "Fibroblast",
+  targets.use = targets_use
+)
+
+# Select the 20 strongest unique ligand-receptor pairs
+top_pairs <- fb_interactions %>%
+  arrange(desc(prob)) %>%
+  distinct(interaction_name) %>%
+  slice_head(n = 20) %>%
+  as.data.frame()
+
+# Visualize selected interactions
+p_fb <- netVisual_bubble(
+  cellchat,
+  sources.use = "Fibroblast",
+  targets.use = targets_use,
+  pairLR.use = top_pairs,
+  remove.isolate = TRUE,
+  color.heatmap = "viridis",
+  font.size = 9,
+  angle.x = 45,
+  title.name = "Top fibroblast interactions"
+)
+
+print(p_fb)
+
+ggsave(
+  file.path(
+    fig_dir,
+    paste0("fibroblast_top20_", condition_use, ".pdf")
+  ),
+  plot = p_fb,
+  width = 9,
+  height = 8
+)
+
+sink()
